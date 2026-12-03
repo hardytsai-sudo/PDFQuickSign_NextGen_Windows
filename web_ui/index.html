@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDFQuickSign NextGen｜Windows 原生 WebView2 完整工作區</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="light">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">QS</span>
+      <span class="brand-title">PDFQuickSign NextGen</span>
+      <span id="platform-pill" class="pill">檢查環境…</span>
+    </div>
+    <nav class="nav-tabs">
+      <button class="nav-btn active" data-view="sign">簽署工作區</button>
+      <button class="nav-btn" data-view="compare">左右比較</button>
+      <button class="nav-btn" data-view="organize">頁面整理</button>
+      <button class="nav-btn" data-view="editor">PDF 編輯</button>
+      <button class="nav-btn" data-view="audit">簽章盤點</button>
+      <button class="nav-btn" data-view="mermaid">Mermaid & AI</button>
+      <button class="nav-btn" data-view="settings">系統設定</button>
+    </nav>
+    <div class="top-actions">
+      <label class="btn btn-primary">
+        ＋ 開啟文件
+        <input type="file" id="file-upload-input" accept=".pdf,.docx,.xlsx,.pptx" multiple hidden />
+      </label>
+      <button id="btn-new-blank" class="btn btn-secondary">空白 PDF</button>
+      <button id="btn-save-pdf" class="btn btn-success" disabled>儲存</button>
+      <button id="btn-ca-seal" class="btn btn-accent" disabled>CA 簽章</button>
+    </div>
+  </header>
+
+  <main class="main-area">
+    <!-- 1. SIGNING WORKSPACE -->
+    <section id="view-sign" class="view active">
+      <div class="doc-tabs-bar" id="doc-tabs-bar">
+        <span class="muted">尚未開啟文件，請點右上角「＋ 開啟文件」或直接拖曳 PDF／Office 至此視窗。</span>
+      </div>
+
+      <div class="sign-toolbar">
+        <div class="tool-group">
+          <button class="tool-btn" id="btn-prev-page">◀</button>
+          <input id="page-jump-input" class="text-input" style="width:44px;text-align:center;" value="1" />
+          <span id="page-total-lbl" class="muted">/ —</span>
+          <button class="tool-btn" id="btn-next-page">▶</button>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <button class="tool-btn" id="btn-rot-left">↺ 左轉</button>
+          <button class="tool-btn" id="btn-rot-right">↻ 右轉</button>
+          <button class="tool-btn" id="btn-zoom-out">－</button>
+          <span id="zoom-indicator" class="page-indicator">125%</span>
+          <button class="tool-btn" id="btn-zoom-in">＋</button>
+          <button class="tool-btn" id="btn-zoom-fit">符合寬度</button>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <select id="profile-select" class="select-input" title="簽名 Profile"></select>
+          <select id="stamp-kind-select" class="select-input">
+            <option value="image">圖片簽名 (PNG)</option>
+            <option value="round">圓形章</option>
+            <option value="round_date">圓形日期章</option>
+            <option value="rect">原子章（長方形）</option>
+            <option value="text">純文字章</option>
+            <option value="check">打勾 ✓</option>
+            <option value="cross">打叉 ✕</option>
+          </select>
+          <input id="stamp-text-input" class="text-input" style="width:90px;" placeholder="印章文字" value="核准" />
+          <input id="stamp-color-input" type="color" value="#B3262D" title="印章／日期顏色" />
+          <label class="chk-label"><input type="checkbox" id="stamp-date-chk" checked /> 日期</label>
+          <button class="btn btn-primary" id="btn-add-stamp" title="點擊畫布放置簽章（勾選連續放置可一直點選插入）">＋ 點擊放置</button>
+          <label class="chk-label" title="勾選後可連續點擊 PDF 頁面插入多個打勾／打叉／印章"><input type="checkbox" id="stamp-continuous-chk" /> 連續放置</label>
+          <label class="tool-btn">上傳簽名 PNG<input type="file" id="sig-png-input" accept="image/png" hidden /></label>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <button class="tool-btn" id="btn-run-ocr">🔍 OCR</button>
+          <button class="tool-btn" id="btn-stage-signoff">📌 階段留證</button>
+          <button class="tool-btn" id="btn-verify-audit">✔ 查驗稽核</button>
+          <button class="tool-btn" id="btn-outlook-import">📧 匯入 Outlook</button>
+          <button class="tool-btn" id="btn-outlook-reply">↩ 回覆草稿</button>
+          <button class="tool-btn" id="btn-ca-check">🪪 憑證</button>
+        </div>
+      </div>
+
+      <div class="canvas-stage" id="canvas-stage">
+        <div id="empty-dropzone" class="dropzone">
+          <div class="dropzone-icon">📄</div>
+          <h2>拖曳 PDF / Office 到這裡，或點右上角「開啟文件」</h2>
+          <p>支援頁面旋轉、拖曳與縮放簽章（含獨立日期微調）、壓平存檔、階段簽署留證、Windows CA 數位簽章、本機／外部 OCR 與原生 Office 簽署。</p>
+        </div>
+        <div id="office-panel" class="dropzone hidden">
+          <div class="dropzone-icon">📘</div>
+          <h2 id="office-filename">Office 文件</h2>
+          <p id="office-filepath" class="muted"></p>
+          <p>使用原生 Word／Excel／PowerPoint 編輯以保留完整排版；數位簽章將建立可驗證的原生簽署副本。</p>
+          <div class="form-row" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-primary" id="btn-office-open">使用原生 Office 編輯</button>
+            <button class="btn btn-accent" id="btn-office-sign">Office 原生數位簽章</button>
+          </div>
+        </div>
+        <div id="page-wrapper" class="page-wrapper hidden">
+          <img id="pdf-page-img" alt="PDF Page" draggable="false" />
+          <div id="stamp-layer" class="stamp-layer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. SIDE-BY-SIDE SPLIT COMPARE (WITH SYNC SCROLL) -->
+    <section id="view-compare" class="view">
+      <div class="sign-toolbar">
+        <div class="tool-group">
+          <span>左側：</span><select id="cmp-left-doc" class="select-input"></select>
+          <span id="cmp-left-page" class="muted">第 1 頁</span>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <span>右側：</span><select id="cmp-right-doc" class="select-input"></select>
+          <span id="cmp-right-page" class="muted">第 1 頁</span>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <label class="chk-label"><input type="checkbox" id="cmp-sync-chk" checked /> 文件同步捲動與翻頁</label>
+          <button class="tool-btn" id="cmp-prev-btn">◀ 上一頁</button>
+          <button class="tool-btn" id="cmp-next-btn">下一頁 ▶</button>
+          <button class="btn btn-primary" id="cmp-refresh-btn">重新整理比較</button>
+        </div>
+      </div>
+      <div class="split-grid">
+        <div class="split-pane" id="cmp-left-pane"><img id="cmp-left-img" alt="Left PDF" /></div>
+        <div class="split-pane" id="cmp-right-pane"><img id="cmp-right-img" alt="Right PDF" /></div>
+      </div>
+    </section>
+
+    <!-- 3. PAGE ORGANIZER (DRAG-AND-DROP REORDER / CROSS-PDF COPY & CUT / BATCH TOOLS) -->
+    <section id="view-organize" class="view">
+      <div class="sign-toolbar">
+        <div class="tool-group">
+          <label class="chk-label"><input type="radio" name="org-mode" value="copy" checked /> 跨文件拖曳＝複製</label>
+          <label class="chk-label"><input type="radio" name="org-mode" value="cut" /> 跨文件拖曳＝剪下移動</label>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <button class="tool-btn" id="org-insert-blank">＋ 插入空白頁</button>
+          <label class="tool-btn">＋ 合併 PDF…<input type="file" id="org-merge-input" accept=".pdf" hidden /></label>
+          <button class="tool-btn" id="org-extract-btn">✂ 分割擷取頁碼</button>
+          <button class="tool-btn" id="org-export-png">🖼 匯出各頁 PNG</button>
+          <button class="tool-btn" id="org-optimize-btn">⚡ 最佳化壓縮</button>
+          <button class="tool-btn" id="org-encrypt-btn">🔒 AES-256 加密</button>
+        </div>
+      </div>
+      <div class="split-grid" style="padding:12px;gap:12px;">
+        <div class="org-column">
+          <div class="form-row" style="margin-bottom:8px;">
+            <strong>左側文件：</strong>
+            <select id="org-left-doc" class="select-input flex-1"></select>
+          </div>
+          <div id="org-left-list" class="page-list" data-side="left"></div>
+        </div>
+        <div class="org-column">
+          <div class="form-row" style="margin-bottom:8px;">
+            <strong>右側文件：</strong>
+            <select id="org-right-doc" class="select-input flex-1"></select>
+          </div>
+          <div id="org-right-list" class="page-list" data-side="right"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. PDF EDITOR (ADOBE / WORD WYSIWYG INTERACTIVE) -->
+    <section id="view-editor" class="view">
+      <div class="sign-toolbar">
+        <div class="tool-group">
+          <button class="tool-btn ed-mode-btn active" data-ed-mode="select" title="點選物件可拖曳移動／縮放，雙擊文字直接原地編輯">↖ 選取／原地改字</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="text" title="在 PDF 任意位置點一下直接打字">T 點擊打字</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="highlight" title="按住左鍵拖曳畫出螢光筆">🖍 螢光筆</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="rect" title="按住左鍵拖曳畫出矩形框">▢ 框線</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="circle" title="按住左鍵拖曳畫出圓形">○ 圓形</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="arrow" title="按住左鍵拖曳畫出箭頭">↗ 箭頭</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="note" title="點一下放置便利貼註解">📝 註解</button>
+          <button class="tool-btn ed-mode-btn" data-ed-mode="crop_copy" title="按住左鍵框選 PDF 區域複製，可貼到其他頁或新的空白 PDF">✂ 框選複製</button>
+          <button class="tool-btn" id="ed-paste-region-btn" title="將剛才框選複製的區域貼到目前頁面 (Ctrl+V)" disabled>📋 貼上選取範圍</button>
+          <label class="tool-btn" title="選擇圖片插入頁面">🖼 插圖<input type="file" id="ed-img-input" accept="image/png,image/jpeg" hidden /></label>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <input id="ed-fontsize" type="number" class="text-input" value="13" min="6" max="72" style="width:52px;" title="字級 (pt)" />
+          <button class="tool-btn" id="ed-bold-btn" title="粗體"><strong>B</strong></button>
+          <button class="tool-btn" id="ed-italic-btn" title="斜體"><em>I</em></button>
+          <input id="ed-color" type="color" value="#172B46" title="文字／線條／螢光筆顏色" />
+          <button class="tool-btn" id="ed-apply-fmt-btn" title="將目前字級／粗斜體／顏色套用至選取文字">套用格式</button>
+          <button class="tool-btn" id="ed-delete-btn" title="刪除選取物件 (Delete)">🗑 刪除</button>
+        </div>
+        <div class="divider"></div>
+        <div class="tool-group">
+          <button class="tool-btn" id="ed-undo-btn" title="復原 (Ctrl+Z)">↶ 復原</button>
+          <button class="tool-btn" id="ed-redo-btn" title="重做 (Ctrl+Y)">↷ 重做</button>
+          <button class="tool-btn" id="ed-find-replace-btn">⇄ 尋找取代</button>
+        </div>
+      </div>
+      <div class="canvas-stage" id="editor-stage">
+        <div id="editor-wrapper" class="page-wrapper hidden">
+          <img id="editor-page-img" alt="Editor Page" draggable="false" />
+          <div id="editor-overlay" class="stamp-layer"></div>
+          <div id="ed-draw-preview" class="ed-draw-preview hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SIGNATURE AUDIT -->
+    <section id="view-audit" class="view">
+      <div class="panel-card">
+        <h2>資料夾簽章狀態盤點（唯讀）與平行會簽</h2>
+        <div class="form-row">
+          <input id="audit-folder-input" class="text-input flex-1" placeholder="輸入資料夾路徑（例：C:\Users\...\Documents\已簽名PDF）" />
+          <label class="chk-label"><input type="checkbox" id="audit-recursive-chk" /> 包含子資料夾</label>
+          <button class="btn btn-primary" id="btn-audit-scan">開始掃描</button>
+          <button class="btn btn-success" id="btn-audit-csv">匯出 CSV</button>
+          <button class="btn btn-accent" id="btn-parallel-merge">合併平行會簽</button>
+        </div>
+        <div id="audit-summary" class="muted" style="margin:8px 0;">輸入資料夾後按「開始掃描」，點擊列表中的文件可直接開啟。</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>檔名</th><th>類型</th><th>簽署狀態</th><th>簽署人</th><th>簽署時間</th><th>筆數</th><th>驗證說明</th><th>操作</th></tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. MERMAID STUDIO (FULL CANVAS) & FLOATING AI ASSISTANT -->
+    <section id="view-mermaid" class="view" style="position:relative;">
+      <div class="mermaid-bar">
+        <span>Mermaid 服務</span>
+        <input id="mermaid-url-input" class="text-input" style="width:240px;" placeholder="http://127.0.0.1:5380" />
+        <button class="btn btn-primary" id="btn-mermaid-load">載入原版</button>
+        <button class="btn btn-success" id="btn-mermaid-clip-pdf">📋 剪貼簿→PDF 簽署</button>
+        <label class="tool-btn">🖼 圖片轉 PDF<input type="file" id="mermaid-img-input" accept="image/png,image/jpeg" hidden /></label>
+      </div>
+      <div class="mermaid-full-stage">
+        <iframe id="mermaid-iframe" class="mermaid-iframe" src="about:blank"></iframe>
+      </div>
+      <button id="ai-float-fab" class="ai-float-fab" title="展開 AI 文件助理">✦ AI 助理</button>
+      <div id="ai-chat-panel" class="ai-float-panel hidden">
+        <div class="ai-float-header">
+          <span>✦ AI 文件助理</span>
+          <button id="btn-ai-minimize" class="tool-btn" style="padding:2px 8px;" title="最小化">—</button>
+        </div>
+        <div id="ai-chat-log" class="ai-log"></div>
+        <textarea id="ai-chat-input" class="text-input" rows="3" placeholder="針對目前開啟的文件提問…"></textarea>
+        <button class="btn btn-primary" id="btn-ai-send" style="margin-top:6px;">送出提問</button>
+      </div>
+    </section>
+
+    <!-- 7. SETTINGS (SIDEBAR + CATEGORIZED PANELS) -->
+    <section id="view-settings" class="view">
+      <div class="settings-shell">
+        <aside class="settings-sidebar">
+          <button class="set-nav-btn active" data-set-tab="general">⚙ 一般與輸出</button>
+          <button class="set-nav-btn" data-set-tab="signature">✒ 簽名與印章 Profile</button>
+          <button class="set-nav-btn" data-set-tab="ai_ocr">🤖 OCR、AI 與 Mermaid</button>
+          <button class="set-nav-btn" data-set-tab="outlook">📧 Outlook 整合</button>
+          <button class="set-nav-btn" data-set-tab="plugins">🧩 外掛管理</button>
+        </aside>
+        <div class="settings-content">
+          <!-- Tab 1: General & Output -->
+          <div id="set-tab-general" class="set-panel active">
+            <h2>一般與輸出設定</h2>
+            <div class="field"><label>輸出 PDF 資料夾</label><input id="set-output-dir" class="text-input" /></div>
+            <div class="form-row" style="margin-bottom:12px;">
+              <div class="field flex-1" style="margin:0;"><label>簽名頁輸出清晰度 (DPI)</label>
+                <select id="set-dpi" class="select-input">
+                  <option value="100">100 DPI（極輕量）</option>
+                  <option value="150">150 DPI（輕量）</option>
+                  <option value="200">200 DPI（標準省空間）</option>
+                  <option value="300">300 DPI（標準清晰）</option>
+                  <option value="600">600 DPI（高解析印刷）</option>
+                </select>
+              </div>
+              <div class="field flex-1" style="margin:0;"><label>配色主題</label>
+                <select id="set-theme" class="select-input">
+                  <option value="light">清爽白 (Light)</option>
+                  <option value="dark">經典深藍灰 (Dark)</option>
+                  <option value="nord">北歐極光 (Nord)</option>
+                  <option value="sage">抹茶森林 (Sage)</option>
+                  <option value="amber">暖陽琥珀 (Amber)</option>
+                  <option value="lavender">薰衣草夜 (Lavender)</option>
+                </select>
+              </div>
+              <div class="field flex-1" style="margin:0;"><label>預設預覽縮放</label>
+                <select id="set-default-zoom" class="select-input"><option value="1.0">100%</option><option value="1.25">125%</option><option value="1.5">150%</option></select>
+              </div>
+              <div class="field flex-1" style="margin:0;"><label>功能表／工具列縮放</label>
+                <select id="set-ui-scale" class="select-input">
+                  <option value="80">80%（精簡）</option>
+                  <option value="90">90%</option>
+                  <option value="100">100%（標準）</option>
+                  <option value="110">110%</option>
+                  <option value="120">120%（放大）</option>
+                  <option value="135">135%（超大）</option>
+                </select>
+              </div>
+            </div>
+            <label class="chk-label" style="margin-bottom:14px;"><input type="checkbox" id="set-autosave" checked /> 簽名後啟用自動儲存</label>
+            <div><button class="btn btn-primary btn-save-all-settings">儲存設定</button></div>
+          </div>
+
+          <!-- Tab 2: Signature & Stamp Profiles -->
+          <div id="set-tab-signature" class="set-panel">
+            <h2>簽名 Profile、圖章參數與即時預覽</h2>
+            <div class="form-row" style="margin-bottom:12px;">
+              <span>簽名 Profile：</span>
+              <select id="set-profile-select" class="select-input"></select>
+              <button class="tool-btn" id="btn-add-profile">＋ 新增</button>
+              <button class="tool-btn" id="btn-del-profile">－ 刪除</button>
+              <span style="margin-left:8px;">簽名圖旋轉：</span>
+              <select id="set-prof-rot" class="select-input"><option value="0">0°</option><option value="90">90°</option><option value="270">270°</option><option value="180">180°</option></select>
+            </div>
+            <hr />
+            <div class="form-row" style="margin:10px 0;">
+              <strong>選擇要設定的圖章類型：</strong>
+              <select id="set-stamp-kind" class="select-input">
+                <option value="image">圖片簽名 (PNG)</option>
+                <option value="round">圓形章</option>
+                <option value="round_date">圓形日期章</option>
+                <option value="rect">原子章（長方形）</option>
+                <option value="text">純文字章</option>
+                <option value="check">打勾 ✓</option>
+                <option value="cross">打叉 ✕</option>
+              </select>
+            </div>
+            <div class="stamp-preview-grid">
+              <div class="stamp-preview-controls">
+                <div class="form-row" style="margin-bottom:8px;">
+                  <div class="field flex-1" style="margin:0;"><label>圖章預設文字</label><input id="set-st-text" class="text-input" placeholder="如：核准、已審閱" /></div>
+                  <div class="field" style="width:76px;margin:0;"><label>顏色</label><input id="set-st-color" type="color" value="#B3262D" style="height:30px;width:100%;" /></div>
+                </div>
+                <div class="form-row" style="margin-bottom:8px;">
+                  <div class="field flex-1" style="margin:0;"><label>記憶寬度 (頁面 %)</label><input id="set-st-w" type="number" step="0.5" min="3" max="80" class="text-input" value="14" /></div>
+                  <div class="field flex-1" style="margin:0;"><label>記憶高度 (頁面 %)</label><input id="set-st-h" type="number" step="0.5" min="2" max="60" class="text-input" value="10" /></div>
+                </div>
+                <div class="form-row" style="margin-bottom:8px;flex-wrap:wrap;">
+                  <label class="chk-label"><input type="checkbox" id="set-st-date-enabled" checked /> 此圖章顯示日期</label>
+                  <label class="chk-label"><input type="checkbox" id="set-date-auto" checked /> 自動今天日期</label>
+                  <input id="set-date-value" class="text-input" style="width:120px;" placeholder="YYYY/MM/DD" />
+                </div>
+                <div class="form-row" style="margin-bottom:10px;">
+                  <div class="field flex-1" style="margin:0;"><label>日期水平位移 X (px)</label><input id="set-st-dx" type="number" class="text-input" value="0" /></div>
+                  <div class="field flex-1" style="margin:0;"><label>日期垂直位移 Y (px)</label><input id="set-st-dy" type="number" class="text-input" value="4" /></div>
+                </div>
+                <div class="form-row">
+                  <button class="btn btn-primary btn-save-all-settings">儲存圖章與所有設定</button>
+                  <button class="tool-btn" id="btn-reset-stamp-sizes">重設全部記憶尺寸</button>
+                </div>
+              </div>
+              <div class="stamp-preview-stage">
+                <div class="muted" style="margin-bottom:6px;">插入後實際效果預覽（依頁面比例縮放）</div>
+                <div id="stamp-live-preview-wrap" class="stamp-live-preview-wrap">
+                  <div id="stamp-live-preview" class="stamp-live-preview"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: OCR, AI & Mermaid -->
+          <div id="set-tab-ai_ocr" class="set-panel">
+            <h2>OCR、AI 與 Mermaid 服務設定</h2>
+            <div class="field"><label>外部 OCR / AI API 位址（填入後執行 OCR 會出現本機／MinerU／PaddleOCR 選擇）</label><input id="set-ai-url" class="text-input" placeholder="http://192.168.1.250:8000/v1" /></div>
+            <div class="form-row" style="margin-bottom:12px;">
+              <div class="field flex-1" style="margin:0;"><label>AI 模型名稱</label><input id="set-ai-model" class="text-input" placeholder="local-auto" /></div>
+              <div class="field flex-1" style="margin:0;"><label>預設 OCR 辨識方式</label>
+                <select id="set-ocr-engine" class="select-input">
+                  <option value="local">本機 Tesseract（離線）</option>
+                  <option value="mineru">AI PC MinerU 版面輔助</option>
+                  <option value="paddle">AI PC PaddleOCR 版面輔助</option>
+                </select>
+              </div>
+            </div>
+            <hr />
+            <div class="form-row" style="margin-bottom:12px;">
+              <div class="field flex-1" style="margin:0;"><label>Mermaid Studio 服務網址</label><input id="set-mermaid-url" class="text-input" placeholder="http://127.0.0.1:5380" /></div>
+              <div class="field" style="width:140px;margin:0;"><label>匯出 PDF 倍率</label><input id="set-mermaid-scale" type="number" min="1" max="4" class="text-input" value="3" /></div>
+            </div>
+            <div><button class="btn btn-primary btn-save-all-settings">儲存設定</button></div>
+          </div>
+
+          <!-- Tab 4: Outlook -->
+          <div id="set-tab-outlook" class="set-panel">
+            <h2>傳統 Outlook COM 增益集（Windows）</h2>
+            <p class="muted">已內建固定 Strong-Name 金鑰 (PDFQuickSign.snk)；啟用／修復前請先完全關閉 Outlook 並以系統管理員身分執行。</p>
+            <p id="outlook-addin-status" style="font-weight:600;margin:10px 0;">尚未檢查狀態</p>
+            <div class="form-row" style="flex-wrap:wrap;">
+              <button class="tool-btn" id="btn-ol-status">重新檢查狀態</button>
+              <button class="btn btn-primary" id="btn-ol-enable">啟用／修復整合</button>
+              <button class="tool-btn" id="btn-ol-disable">移除整合</button>
+              <button class="tool-btn" id="btn-ol-diag">查看載入診斷</button>
+            </div>
+          </div>
+
+          <!-- Tab 5: Plugins -->
+          <div id="set-tab-plugins" class="set-panel">
+            <h2>外掛管理（plugins/）</h2>
+            <div class="form-row" style="margin-bottom:12px;">
+              <label class="btn btn-primary">安裝外掛 ZIP<input type="file" id="plugin-zip-input" accept=".zip" hidden /></label>
+              <button class="tool-btn" id="btn-plugin-refresh">重新整理</button>
+              <button class="tool-btn" id="btn-plugin-folder">開啟外掛資料夾</button>
+            </div>
+            <div id="plugin-list" class="plugin-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status-text">● 就緒</span>
+    <span class="muted">PDFQuickSign NextGen · Complete Windows WebView2 Edition</span>
+  </footer>
+
+
+  <div id="audit-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <strong id="audit-modal-title">PDF 簽署與稽核查驗報告</strong>
+        <button id="btn-close-audit-modal" class="tool-btn">✕ 關閉</button>
+      </div>
+      <div id="audit-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
