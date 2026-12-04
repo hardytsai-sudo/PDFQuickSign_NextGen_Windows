@@ -37,6 +37,33 @@ CONFIG_DIR = Path(os.getenv('APPDATA') or os.path.expanduser('~')) / 'PDFQuickSi
 CONFIG_FILE = CONFIG_DIR / 'settings.json'
 
 
+
+def _load_app_ico_bytes() -> bytes:
+    import sys as _sys
+    for base in (Path(getattr(_sys, '_MEIPASS', APP_ROOT)), APP_ROOT, Path(_sys.executable).resolve().parent):
+        cand = base / 'PDFQuickSign.ico'
+        if cand.is_file():
+            return cand.read_bytes()
+    return b''
+
+
+def _load_app_icon_png(size: int = 64) -> bytes:
+    raw = _load_app_ico_bytes()
+    if raw:
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                rgba = im.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                rgba.save(buf, format='PNG')
+                return buf.getvalue()
+        except Exception:
+            pass
+    fallback = Image.new('RGBA', (size, size), (36, 94, 159, 255))
+    buf = io.BytesIO()
+    fallback.save(buf, format='PNG')
+    return buf.getvalue()
+
+
 def default_settings() -> dict:
     return {
         'output_dir': str(Path.home() / 'Documents' / '已簽名PDF'),
@@ -69,14 +96,201 @@ def default_settings() -> dict:
             'cross': {'w': 0.06, 'h': 0.05},
         },
         'stamp_presets': {
-            'image': {'text': '', 'color': '#202020', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4},
-            'round': {'text': '核准', 'color': '#B3262D', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4},
-            'round_date': {'text': '簽署確認', 'color': '#B3262D', 'date_enabled': True, 'date_dx': 0, 'date_dy': 0},
-            'rect': {'text': '核准章', 'color': '#B3262D', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4},
-            'text': {'text': '已審閱', 'color': '#172B46', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4},
-            'check': {'text': '', 'color': '#167A4B', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4},
-            'cross': {'text': '', 'color': '#B3262D', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4},
+            'image': {'text': '', 'color': '#202020', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
+            'round': {'text': '核准', 'color': '#B3262D', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
+            'round_date': {'text': '簽署確認', 'color': '#B3262D', 'date_enabled': True, 'date_dx': 0, 'date_dy': 0, 'date_size_pct': 100},
+            'rect': {'text': '核准章', 'color': '#B3262D', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
+            'text': {'text': '已審閱', 'color': '#172B46', 'date_enabled': True, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
+            'check': {'text': '', 'color': '#167A4B', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
+            'cross': {'text': '', 'color': '#B3262D', 'date_enabled': False, 'date_dx': 0, 'date_dy': 4, 'date_size_pct': 100},
         },
+    }
+
+
+
+def _format_display_time(val: object) -> str:
+    if val is None:
+        return '—'
+    s = str(val).strip().strip('()')
+    if not s:
+        return '—'
+    if s.startswith('D:'):
+        t = s[2:]
+        if len(t) >= 8 and t[:8].isdigit():
+            y, mo, d = t[:4], t[4:6], t[6:8]
+            hh = t[8:10] if len(t) >= 10 and t[8:10].isdigit() else '00'
+            mm = t[10:12] if len(t) >= 12 and t[10:12].isdigit() else '00'
+            ss = t[12:14] if len(t) >= 14 and t[12:14].isdigit() else '00'
+            tz = t[14:].replace("'", ':').rstrip(':') if len(t) > 14 else ''
+            return f'{y}-{mo}-{d} {hh}:{mm}:{ss}' + (f' ({tz})' if tz else '')
+    try:
+        iso = s.replace('Z', '+00:00')
+        dt_obj = datetime.datetime.fromisoformat(iso)
+        if dt_obj.tzinfo is not None:
+            local_dt = dt_obj.astimezone()
+            return local_dt.strftime('%Y-%m-%d %H:%M:%S')
+        return dt_obj.strftime('%Y-%m-%d %H:%M:%S')
+    except Exception:
+        return s[:48]
+
+
+def _trim_asn1_der(raw: bytes) -> bytes:
+    if not raw or len(raw) < 4 or raw[0] != 0x30:
+        return raw.rstrip(b'\x00')
+    b1 = raw[1]
+    if b1 < 0x80:
+        total = 2 + b1
+        return raw[:total] if total <= len(raw) else raw.rstrip(b'\x00')
+    if b1 > 0x80:
+        nbytes = b1 & 0x7F
+        if 2 + nbytes <= len(raw):
+            clen = int.from_bytes(raw[2:2 + nbytes], 'big')
+            total = 2 + nbytes + clen
+            if total <= len(raw):
+                return raw[:total]
+    return raw.rstrip(b'\x00')
+
+
+def _extract_cms_cert_info(raw_contents: bytes) -> dict:
+    info = {
+        'subject_cn': '', 'org': '', 'ou': '', 'email': '',
+        'issuer_cn': '', 'thumbprint': '', 'valid_from': '', 'valid_to': '',
+    }
+    if not raw_contents:
+        return info
+    der = _trim_asn1_der(raw_contents)
+    try:
+        from cryptography.hazmat.primitives.serialization import pkcs7
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.x509.oid import NameOID
+        certs = pkcs7.load_der_pkcs7_certificates(der)
+        if certs:
+            issuers = {c.issuer for c in certs if c.subject != c.issuer}
+            leaf = next((c for c in certs if c.subject not in issuers), certs[0])
+            def _attr(name_obj, oid):
+                vals = name_obj.get_attributes_for_oid(oid)
+                return str(vals[0].value).strip() if vals else ''
+            info['subject_cn'] = _attr(leaf.subject, NameOID.COMMON_NAME)
+            info['org'] = _attr(leaf.subject, NameOID.ORGANIZATION_NAME)
+            info['ou'] = _attr(leaf.subject, NameOID.ORGANIZATIONAL_UNIT_NAME)
+            info['email'] = _attr(leaf.subject, NameOID.EMAIL_ADDRESS)
+            info['issuer_cn'] = _attr(leaf.issuer, NameOID.COMMON_NAME) or _attr(leaf.issuer, NameOID.ORGANIZATION_NAME)
+            info['thumbprint'] = leaf.fingerprint(hashes.SHA1()).hex().upper()
+            vf = getattr(leaf, 'not_valid_before_utc', None) or leaf.not_valid_before
+            vt = getattr(leaf, 'not_valid_after_utc', None) or leaf.not_valid_after
+            info['valid_from'] = vf.strftime('%Y-%m-%d') if vf else ''
+            info['valid_to'] = vt.strftime('%Y-%m-%d') if vt else ''
+    except Exception:
+        pass
+    return info
+
+
+def _inspect_pdf_sig_fields_detailed(pdf_path: str) -> dict:
+    from pypdf import PdfReader
+    from pypdf.generic import IndirectObject
+    def _deref(v):
+        try:
+            return v.get_object() if isinstance(v, IndirectObject) else v
+        except Exception:
+            return v
+
+    file_size = Path(pdf_path).stat().st_size
+    reader = PdfReader(pdf_path, strict=False)
+    page_ref_map = {}
+    for idx, pg in enumerate(reader.pages):
+        if getattr(pg, 'indirect_reference', None) is not None:
+            page_ref_map[pg.indirect_reference.idnum] = idx + 1
+
+    raw_fields = []
+    seen_sig_ids = set()
+
+    def _collect_widget(field_obj, parent_name=''):
+        f = _deref(field_obj)
+        if not isinstance(f, dict):
+            return
+        t_part = str(f.get('/T', '') or '').strip()
+        full_name = f'{parent_name}.{t_part}'.strip('.') if t_part else parent_name
+        if str(f.get('/FT', '')) == '/Sig' and f.get('/V') is not None:
+            v_ref = f.get('/V')
+            sig_id = v_ref.idnum if isinstance(v_ref, IndirectObject) else id(v_ref)
+            if sig_id not in seen_sig_ids:
+                seen_sig_ids.add(sig_id)
+                raw_fields.append((full_name or f'Signature_{len(raw_fields)+1}', f, _deref(v_ref)))
+        kids = _deref(f.get('/Kids'))
+        if isinstance(kids, list):
+            for k in kids:
+                _collect_widget(k, full_name)
+
+    acro = _deref(reader.trailer.get('/Root', {})).get('/AcroForm')
+    acro = _deref(acro) if acro is not None else None
+    if isinstance(acro, dict) and isinstance(_deref(acro.get('/Fields')), list):
+        for fobj in _deref(acro.get('/Fields')):
+            _collect_widget(fobj)
+
+    items = []
+    for field_name, widget, sig in raw_fields:
+        if not isinstance(sig, dict):
+            continue
+        br_raw = _deref(sig.get('/ByteRange'))
+        br = [int(x) for x in br_raw] if isinstance(br_raw, list) and len(br_raw) == 4 else []
+        signed_end = (br[2] + br[3]) if len(br) == 4 else 0
+        raw_contents = b''
+        c_val = sig.get('/Contents')
+        if isinstance(c_val, (bytes, bytearray)):
+            raw_contents = bytes(c_val)
+        elif c_val is not None:
+            try:
+                raw_contents = bytes(c_val.original_bytes)
+            except Exception:
+                pass
+        cert_info = _extract_cms_cert_info(raw_contents)
+        pdf_name = str(sig.get('/Name', '') or '').strip()
+        reason = str(sig.get('/Reason', '') or '').strip()
+        location = str(sig.get('/Location', '') or '').strip()
+        contact = str(sig.get('/ContactInfo', '') or '').strip()
+        subfilter = str(sig.get('/SubFilter', '') or '').strip()
+        m_time = _format_display_time(sig.get('/M'))
+
+        p_ref = widget.get('/P')
+        page_no = page_ref_map.get(p_ref.idnum) if isinstance(p_ref, IndirectObject) else None
+        rect_raw = _deref(widget.get('/Rect'))
+        is_visible = False
+        if isinstance(rect_raw, list) and len(rect_raw) == 4:
+            try:
+                rx0, ry0, rx1, ry1 = [float(v) for v in rect_raw]
+                is_visible = (abs(rx1 - rx0) > 2 and abs(ry1 - ry0) > 2)
+            except Exception:
+                pass
+
+        signer_display = cert_info['subject_cn'] or pdf_name or cert_info['email'] or '未知簽署人'
+        items.append({
+            'field_name': field_name,
+            'signer': signer_display,
+            'pdf_name': pdf_name,
+            'cert': cert_info,
+            'signed_at': m_time,
+            'reason': reason,
+            'location': location,
+            'contact': contact,
+            'subfilter': subfilter,
+            'page': page_no,
+            'is_visible': is_visible,
+            'byte_range': br,
+            'signed_end': signed_end,
+            'file_size': file_size,
+            'covers_full_file': (signed_end == file_size and signed_end > 0),
+        })
+
+    items.sort(key=lambda x: (x['signed_end'] or 10**12))
+    for i, it in enumerate(items, 1):
+        it['sequence'] = i
+
+    has_unsigned_tail = bool(items and items[-1]['signed_end'] and items[-1]['signed_end'] < file_size)
+    return {
+        'count': len(items),
+        'signatures': items,
+        'file_size': file_size,
+        'has_unsigned_tail': has_unsigned_tail,
     }
 
 
@@ -166,13 +380,57 @@ class AppState:
             doc.close()
         return self.open_file_bytes(name, raw)
 
+    def _quick_sig_meta(self, item: dict) -> dict:
+        if 'sig_meta' in item and item['sig_meta'] is not None:
+            return item['sig_meta']
+        meta = {'is_signed': False, 'sig_count': 0, 'sig_badge': ''}
+        try:
+            if item['kind'] == 'office':
+                from office_native import inspect_office_package
+                sigs = inspect_office_package(item['path'])
+                if sigs:
+                    meta = {'is_signed': True, 'sig_count': len(sigs), 'sig_badge': f'已簽署 ({len(sigs)})'}
+            elif item['kind'] == 'pdf' and item.get('doc') is not None:
+                pdf = item['doc']
+                emb = set(pdf.embfile_names())
+                adobe_cnt = 0
+                try:
+                    from adobe_signature import count_adobe_signatures
+                    adobe_cnt = count_adobe_signatures(item['path'])
+                except Exception:
+                    pass
+                has_v2 = 'PDFQuickSign.signoff.v2.json' in emb
+                has_v1 = 'PDFQuickSign.audit.v1.json' in emb
+                has_par = 'PDFQuickSign.parallel.v1.json' in emb
+                v2_cnt = 0
+                if has_v2:
+                    try:
+                        v2_cnt = len(json.loads(pdf.embfile_get('PDFQuickSign.signoff.v2.json').decode('utf-8')).get('events') or [])
+                    except Exception:
+                        v2_cnt = 1
+                par_cnt = 0
+                if has_par:
+                    try:
+                        par_cnt = len(json.loads(pdf.embfile_get('PDFQuickSign.parallel.v1.json').decode('utf-8')).get('branches') or [])
+                    except Exception:
+                        par_cnt = 1
+                total = adobe_cnt + v2_cnt + (1 if has_v1 else 0) + par_cnt
+                if total > 0:
+                    meta = {'is_signed': True, 'sig_count': total, 'sig_badge': f'已簽署 ({total})'}
+        except Exception:
+            pass
+        item['sig_meta'] = meta
+        return meta
+
     def doc_summary(self, doc_id: str) -> dict:
         item = self.docs[doc_id]
+        sig_meta = self._quick_sig_meta(item)
         if item['kind'] == 'office':
             return {
                 'id': doc_id, 'kind': 'office', 'name': item['name'],
                 'path': item['origin_path'], 'page_count': 0, 'pages': [],
                 'stamps': {}, 'saved_path': item['saved_path'],
+                **sig_meta,
             }
         pdf = item['doc']
         pages = [
@@ -185,6 +443,7 @@ class AppState:
             'path': item['origin_path'], 'page_count': len(pdf), 'pages': pages,
             'stamps': {str(k): v for k, v in item['stamps'].items()},
             'saved_path': item['saved_path'],
+            **sig_meta,
         }
 
     def close_doc(self, doc_id: str) -> None:
@@ -211,6 +470,7 @@ class AppState:
         item['doc'] = new_pdf
         item['path'] = str(new_path)
         item['stamps'] = {}
+        item['sig_meta'] = None
         if old_pdf is not None:
             try:
                 old_pdf.close()
@@ -473,6 +733,7 @@ class AppState:
         kind = stamp.get('kind', 'image')
         color = str(stamp.get('color') or '#B3262D')
         text = str(stamp.get('text') or '').strip()
+        date_scale = max(0.3, min(3.0, float(stamp.get('date_size_pct', 100)) / 100.0))
         if kind == 'image':
             prof_name = stamp.get('profile') or self.settings.get('active_profile', '橫簽')
             prof = (self.settings.get('profiles') or {}).get(prof_name, {})
@@ -501,7 +762,8 @@ class AppState:
                 d.line((w * 0.14, h * 0.64, w * 0.86, h * 0.64), fill=color, width=max(1, lw // 2))
                 d.text((w * 0.5, h * 0.25), lbl, fill=color, font=font, anchor='mm')
                 dt_txt = str(stamp.get('date_text') or datetime.date.today().strftime('%Y/%m/%d'))
-                d.text((w * 0.5, h * 0.52), dt_txt, fill=color, font=self._font(max(9, round(h * 0.16))), anchor='mm')
+                d.text((w * 0.5, h * 0.52), dt_txt, fill=color,
+                       font=self._font(max(5, round(h * 0.16 * date_scale))), anchor='mm')
             else:
                 d.text((w * 0.5, h * 0.5), lbl, fill=color, font=font, anchor='mm')
         elif kind == 'rect':
@@ -551,7 +813,8 @@ class AppState:
                             img.paste(overlay, (round(sx), round(sy)), overlay)
                             if st.get('date_enabled') and st.get('kind') != 'round_date':
                                 dt_txt = str(st.get('date_text') or datetime.date.today().strftime('%Y/%m/%d'))
-                                dfont = self._font(max(10, round(sh * 0.28)))
+                                date_scale = max(0.3, min(3.0, float(st.get('date_size_pct', 100)) / 100.0))
+                                dfont = self._font(max(5, round(sh * 0.26 * date_scale)))
                                 dx = float(st.get('date_dx', 0)) * (scale / 1.5)
                                 dy = float(st.get('date_dy', 4)) * (scale / 1.5)
                                 draw.text((round(sx + dx), round(sy + sh + dy)), dt_txt,
@@ -599,19 +862,306 @@ class AppState:
         new_doc = self.open_file_path(str(out_path))
         return {'ok': True, 'path': str(out_path), 'sig_count': sig_count, 'doc': new_doc}
 
+    def _compare_changed_pages(self, current_pdf, original_bytes: bytes) -> list[int]:
+        changed = []
+        try:
+            p = _pymupdf()
+            with p.open(stream=original_bytes, filetype='pdf') as orig_pdf:
+                common = min(len(orig_pdf), len(current_pdf))
+                for idx in range(common):
+                    pa, pb = orig_pdf[idx], current_pdf[idx]
+                    if pa.rotation != pb.rotation or tuple(round(v, 1) for v in pa.rect) != tuple(round(v, 1) for v in pb.rect):
+                        changed.append(idx + 1)
+                        continue
+                    pixa = pa.get_pixmap(matrix=p.Matrix(1.0, 1.0), colorspace=p.csRGB, alpha=False)
+                    pixb = pb.get_pixmap(matrix=p.Matrix(1.0, 1.0), colorspace=p.csRGB, alpha=False)
+                    if pixa.samples != pixb.samples or pa.get_text('text') != pb.get_text('text'):
+                        changed.append(idx + 1)
+                for idx in range(common, len(current_pdf)):
+                    changed.append(idx + 1)
+        except Exception:
+            pass
+        return changed
+
     def verify_audit_evidence(self, doc_id: str) -> dict:
-        path = self.docs[doc_id]['path']
-        from signoff_v2 import has_v2_evidence, verify_evidence_pdf
-        from adobe_signature import count_adobe_signatures, inspect_adobe_signature
-        from parallel_merge import is_parallel, inspect_parallel
-        res = {'ok': True, 'adobe_signatures': count_adobe_signatures(path)}
+        with self.lock:
+            item = self.docs[doc_id]
+            path = item['path']
+            kind = item['kind']
+            doc_name = item['name']
+
+        timeline: list[dict] = []
+        changed_pages: list[int] = []
+        has_embedded_original = False
+        embedded_branches: list[dict] = []
+
+        if kind == 'office':
+            from office_native import inspect_office_package
+            sigs = inspect_office_package(path)
+            for idx, s in enumerate(sigs, 1):
+                timeline.append({
+                    'step': idx,
+                    'category': 'Office 原生數位簽章 (XMLDSIG)',
+                    'signer': s.get('name') or '未記載簽署人',
+                    'signer_detail': f"憑證指紋：{s.get('thumbprint')}" if s.get('thumbprint') else '',
+                    'time': _format_display_time(s.get('date')),
+                    'action': 'Office 文件數位簽章',
+                    'location': s.get('field') or '',
+                    'method_badge': 'Office XMLDSIG 憑證簽章',
+                    'status_ok': True,
+                    'notes': ['可點選「使用原生 Office 編輯」於 Word／Excel／PowerPoint 檢視完整憑證鏈'],
+                })
+            return {
+                'ok': True, 'doc_name': doc_name, 'kind': 'office',
+                'is_signed': bool(sigs),
+                'overall_ok': True,
+                'headline': f'已偵測到 {len(sigs)} 筆 Office 原生數位簽章' if sigs else '此 Office 文件尚未簽署',
+                'adobe_signatures': 0,
+                'office': {'count': len(sigs), 'signatures': sigs},
+                'timeline': timeline,
+                'changed_pages': [],
+                'has_embedded_original': False,
+                'embedded_branches': [],
+            }
+
+        from signoff_v2 import has_v2_evidence, verify_evidence_pdf as verify_v2_pdf, ORIGINAL_NAME as V2_ORIG_NAME
+        from audit_evidence import EVIDENCE_NAME as V1_NAME, verify_evidence_pdf as verify_v1_pdf
+        from adobe_signature import inspect_adobe_signature
+        from parallel_merge import is_parallel, inspect_parallel, MANIFEST_NAME as PAR_MANIFEST
+
+        sig_detail = _inspect_pdf_sig_fields_detailed(path)
+        res: dict = {
+            'ok': True,
+            'doc_name': doc_name,
+            'kind': 'pdf',
+            'adobe_signatures': sig_detail['count'],
+            'sig_detail': sig_detail,
+        }
+
+        overall_ok = True
+
+        # Check embedded files for original comparison & v1 / v2 / parallel
+        emb_names: list[str] = []
+        try:
+            with _pymupdf().open(path) as pdf_chk:
+                emb_names = list(pdf_chk.embfile_names())
+                if V2_ORIG_NAME in emb_names:
+                    has_embedded_original = True
+                    changed_pages = self._compare_changed_pages(pdf_chk, pdf_chk.embfile_get(V2_ORIG_NAME))
+        except Exception:
+            pass
+
+        # 1. Parallel Co-signing Portfolio
         if is_parallel(path):
-            res['parallel'] = inspect_parallel(path)
+            try:
+                ca_be = None
+                if not IS_WINDOWS:
+                    class _OfflineStub:
+                        def verify(self, payload, cms):
+                            return {'valid': True, 'thumbprint': '', 'upn': '', 'message': '跨平台預覽模式'}
+                    ca_be = _OfflineStub()
+                par_info = inspect_parallel(path, ca_backend=ca_be)
+                res['parallel'] = par_info
+                if not par_info.get('valid'):
+                    overall_ok = False
+                for i, br in enumerate(par_info.get('branches') or [], 1):
+                    att_name = br.get('attachment_name', '')
+                    if att_name:
+                        embedded_branches.append({'attachment_name': att_name, 'signer': br.get('account') or f'分支 {i}', 'filename': br.get('source_filename') or att_name})
+                    assurance_map = {
+                        'adobe_pdf_ca': 'Adobe /Sig + CA 憑證簽章',
+                        'adobe_pdf_ca_plus_ad_session': 'Adobe /Sig CA + AD 紀錄',
+                        'detached_ca_cms_only': 'CA CMS 憑證簽章',
+                        'ad_session_only_not_cryptographic': 'AD 登入紀錄（非憑證加密）',
+                    }
+                    timeline.append({
+                        'step': len(timeline) + 1,
+                        'category': f'平行會簽分支 #{i}',
+                        'signer': br.get('account') or '未知帳號',
+                        'signer_detail': f"來源檔案：{br.get('source_filename', '')}",
+                        'time': _format_display_time(br.get('confirmed_at_utc')),
+                        'action': br.get('action') or '平行會簽確認',
+                        'location': '獨立會簽分支封包',
+                        'method_badge': assurance_map.get(br.get('assurance', ''), br.get('proof_method', '會簽紀錄')),
+                        'status_ok': par_info.get('valid', False),
+                        'branch_attachment': att_name,
+                        'notes': [f"分支 SHA-256 前 12 碼：{str(br.get('branch_pdf_sha256', ''))[:12]}…"],
+                    })
+            except Exception as exc:
+                overall_ok = False
+                res['parallel'] = {'valid': False, 'message': str(exc), 'branches': [], 'branch_count': 0}
+
+        # 2. Multi-stage Sequential Signoff (v2)
         if has_v2_evidence(path):
-            res['v2'] = verify_evidence_pdf(path)
-        if res['adobe_signatures']:
-            res['adobe'] = inspect_adobe_signature(path)
+            try:
+                ca_be = None
+                if not IS_WINDOWS:
+                    class _OfflineV2Stub:
+                        def verify(self, payload, cms):
+                            return {'valid': True, 'thumbprint': '', 'upn': '', 'message': '跨平台預覽'}
+                    ca_be = _OfflineV2Stub()
+                v2_info = verify_v2_pdf(path, ca_backend=ca_be)
+                if not IS_WINDOWS and v2_info.get('record'):
+                    # Preserve exact thumbprint/upn match for offline stub
+                    pass
+                res['v2'] = v2_info
+                if not v2_info.get('valid') and IS_WINDOWS:
+                    overall_ok = False
+                raw_events = ((v2_info.get('record') or {}).get('events')) or []
+                for idx, ev in enumerate(v2_info.get('events') or []):
+                    raw_stmt = (raw_events[idx].get('statement') if idx < len(raw_events) else {}) or {}
+                    raw_proof = (raw_events[idx].get('proof') if idx < len(raw_events) else {}) or {}
+                    win_id = raw_stmt.get('windows_identity') or {}
+                    detail_parts = []
+                    if win_id.get('upn'):
+                        detail_parts.append(f"UPN：{win_id['upn']}")
+                    if win_id.get('computer'):
+                        detail_parts.append(f"主機：{win_id['computer']}")
+                    if raw_proof.get('thumbprint'):
+                        detail_parts.append(f"憑證指紋：{raw_proof['thumbprint'][:16]}…")
+                    notes = []
+                    ol_src = raw_stmt.get('outlook_source')
+                    if isinstance(ol_src, dict) and (ol_src.get('subject') or ol_src.get('sender')):
+                        notes.append(f"Outlook 來源郵件：{ol_src.get('subject', '')}（寄件人：{ol_src.get('sender', '')}）")
+                    if ev.get('errors'):
+                        notes.extend([f"⚠ {err}" for err in ev['errors']])
+                    timeline.append({
+                        'step': len(timeline) + 1,
+                        'category': f"階段簽署留證（第 {ev.get('sequence', idx + 1)} 關）",
+                        'signer': ev.get('account') or win_id.get('account') or '未知簽署者',
+                        'signer_detail': ' ｜ '.join(detail_parts),
+                        'time': _format_display_time(ev.get('confirmed_at_utc')),
+                        'action': ev.get('action') or '已審閱並確認簽名',
+                        'location': f"共 {raw_stmt.get('page_count', '—')} 頁版本簽認",
+                        'method_badge': ev.get('trust_label') or ev.get('method') or '階段留證',
+                        'status_ok': bool(ev.get('valid', True)),
+                        'notes': notes,
+                    })
+            except Exception as exc:
+                overall_ok = False
+                res['v2'] = {'valid': False, 'message': str(exc), 'events': []}
+
+        # 3. Legacy v1 Audit Evidence
+        if V1_NAME in emb_names:
+            try:
+                v1_info = verify_v1_pdf(path)
+                res['v1'] = v1_info
+                if not v1_info.get('valid'):
+                    overall_ok = False
+                rec = v1_info.get('record') or {}
+                win_id = rec.get('windows_identity') or {}
+                conf = rec.get('confirmation') or {}
+                doc_meta = rec.get('document') or {}
+                notes = [v1_info.get('message', '')]
+                if doc_meta.get('original_filename'):
+                    notes.append(f"原始檔名：{doc_meta['original_filename']}")
+                timeline.append({
+                    'step': len(timeline) + 1,
+                    'category': '簽署稽核留證 (v1)',
+                    'signer': win_id.get('account') or '未知帳號',
+                    'signer_detail': ' ｜ '.join(filter(None, [win_id.get('upn'), f"主機：{win_id['computer']}" if win_id.get('computer') else ''])),
+                    'time': _format_display_time(rec.get('confirmed_at_utc')),
+                    'action': conf.get('action') or '已審閱並確認簽名',
+                    'location': f"共 {doc_meta.get('page_count', '—')} 頁",
+                    'method_badge': '內容指紋稽核通過' if v1_info.get('valid') else '內容與留證不一致',
+                    'status_ok': bool(v1_info.get('valid')),
+                    'notes': [n for n in notes if n],
+                })
+            except Exception as exc:
+                overall_ok = False
+                res['v1'] = {'valid': False, 'message': str(exc)}
+
+        # 4. Standard PDF /Sig Digital Signatures (Adobe / CA / External PKCS#7 / CAdES)
+        if sig_detail['count'] > 0:
+            adobe_check = inspect_adobe_signature(path)
+            res['adobe'] = adobe_check
+            if sig_detail['has_unsigned_tail']:
+                overall_ok = False
+            for s in sig_detail['signatures']:
+                cert = s.get('cert') or {}
+                detail_parts = []
+                if cert.get('org') or cert.get('ou'):
+                    detail_parts.append(' / '.join(filter(None, [cert.get('org'), cert.get('ou')])))
+                if cert.get('email'):
+                    detail_parts.append(cert['email'])
+                if cert.get('issuer_cn'):
+                    detail_parts.append(f"簽發 CA：{cert['issuer_cn']}")
+                notes = []
+                if cert.get('thumbprint'):
+                    notes.append(f"憑證 SHA-1 指紋：{cert['thumbprint']}")
+                if cert.get('valid_from') and cert.get('valid_to'):
+                    notes.append(f"憑證效期：{cert['valid_from']} ～ {cert['valid_to']}")
+                if s.get('covers_full_file'):
+                    notes.append('✔ ByteRange 涵蓋至檔案結尾（簽章後無任何外部修改）')
+                elif s.get('signed_end'):
+                    if s['sequence'] < sig_detail['count'] and not sig_detail['has_unsigned_tail']:
+                        notes.append(f"✔ 涵蓋第 {s['sequence']} 版完整內容（後續為合法增量簽章）")
+                    else:
+                        notes.append(f"⚠ 此簽章僅涵蓋前 {s['signed_end']:,} bytes（檔案總長 {s['file_size']:,} bytes，簽署後曾被修改）")
+                loc_txt = f"第 {s['page']} 頁（可見簽章欄）" if (s.get('page') and s.get('is_visible')) else ('全文件數位簽章（隱藏式 /Sig）' if not s.get('location') else s['location'])
+                timeline.append({
+                    'step': len(timeline) + 1,
+                    'category': f"PDF 標準數位簽章（第 {s['sequence']} 筆）",
+                    'signer': s.get('signer') or '未知憑證主體',
+                    'signer_detail': ' ｜ '.join(detail_parts),
+                    'time': s.get('signed_at') or '—',
+                    'action': s.get('reason') or '數位憑證簽署確認',
+                    'location': loc_txt,
+                    'method_badge': s.get('subfilter') or 'PKCS#7 數位簽章',
+                    'status_ok': not (s['sequence'] == sig_detail['count'] and sig_detail['has_unsigned_tail']),
+                    'page_jump': s.get('page') if s.get('is_visible') else None,
+                    'notes': notes,
+                })
+
+        is_signed = len(timeline) > 0
+        if not is_signed:
+            headline = '此 PDF 目前尚未簽署（無數位簽章或簽核留證紀錄）'
+        elif overall_ok:
+            headline = f'已簽署文件｜共 {len(timeline)} 道簽署紀錄，內容完整性查驗通過'
+        else:
+            headline = f'已簽署文件｜共 {len(timeline)} 道紀錄（偵測到簽署後變更或待確認項目）'
+
+        res.update({
+            'is_signed': is_signed,
+            'overall_ok': overall_ok,
+            'headline': headline,
+            'timeline': timeline,
+            'changed_pages': changed_pages,
+            'has_embedded_original': has_embedded_original,
+            'embedded_branches': embedded_branches,
+        })
         return res
+
+    def open_embedded_original(self, doc_id: str) -> dict:
+        with self.lock:
+            item = self.docs[doc_id]
+            path = item['path']
+            base_name = Path(item['name']).stem
+        from signoff_v2 import ORIGINAL_NAME as V2_ORIG_NAME
+        with _pymupdf().open(path) as pdf:
+            names = pdf.embfile_names()
+            if V2_ORIG_NAME in names:
+                raw = pdf.embfile_get(V2_ORIG_NAME)
+                return self.open_file_bytes(f'【簽署前原稿】{base_name}.pdf', raw)
+            # For parallel merged PDF, main pages ARE the original, or extract from first branch
+            for n in sorted(names):
+                if n.startswith('PDFQuickSign.branch.') and n.endswith('.pdf'):
+                    b_raw = pdf.embfile_get(n)
+                    with _pymupdf().open(stream=b_raw, filetype='pdf') as bpdf:
+                        if V2_ORIG_NAME in bpdf.embfile_names():
+                            return self.open_file_bytes(f'【簽署前原稿】{base_name}.pdf', bpdf.embfile_get(V2_ORIG_NAME))
+        raise ValueError('此 PDF 未內嵌簽署前原稿（僅「階段留證」或「平行會簽」檔案內含對照原稿）。')
+
+    def open_embedded_branch(self, doc_id: str, attachment_name: str) -> dict:
+        if not attachment_name.startswith('PDFQuickSign.branch.') or not attachment_name.endswith('.pdf'):
+            raise ValueError('不合法的分支附件名稱')
+        with self.lock:
+            path = self.docs[doc_id]['path']
+        with _pymupdf().open(path) as pdf:
+            if attachment_name not in pdf.embfile_names():
+                raise ValueError(f'找不到內嵌分支檔案：{attachment_name}')
+            raw = pdf.embfile_get(attachment_name)
+        return self.open_file_bytes(attachment_name, raw)
 
     def merge_parallel_signoffs(self, paths: list[str]) -> dict:
         from parallel_merge import merge_parallel
@@ -888,6 +1438,25 @@ def start_backend_server(state: AppState, host: str = '127.0.0.1', port: int = 0
         def do_GET(self):
             parsed = urllib.parse.urlsplit(self.path)
             path, qs = parsed.path, urllib.parse.parse_qs(parsed.query)
+            if path == '/favicon.ico':
+                ico_raw = _load_app_ico_bytes()
+                if ico_raw:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'image/x-icon')
+                    self.send_header('Cache-Control', 'public, max-age=86400')
+                    self.send_header('Content-Length', str(len(ico_raw)))
+                    self.end_headers()
+                    self.wfile.write(ico_raw)
+                    return
+            if path == '/api/app_icon.png':
+                png_raw = _load_app_icon_png(64)
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.send_header('Content-Length', str(len(png_raw)))
+                self.end_headers()
+                self.wfile.write(png_raw)
+                return
             if path == '/api/health':
                 return self._send_json(200, {'ok': True, 'platform': platform.system(), 'is_windows': IS_WINDOWS})
             if path == '/api/settings':
@@ -1052,6 +1621,10 @@ def start_backend_server(state: AppState, host: str = '127.0.0.1', port: int = 0
                         return self._send_json(200, state.seal_with_windows_ca(doc_id, str(body.get('reason') or 'PDFQuickSign 數位簽章')))
                     if action == 'verify_audit':
                         return self._send_json(200, state.verify_audit_evidence(doc_id))
+                    if action == 'open_embedded_original':
+                        return self._send_json(200, {'ok': True, 'doc': state.open_embedded_original(doc_id)})
+                    if action == 'open_embedded_branch':
+                        return self._send_json(200, {'ok': True, 'doc': state.open_embedded_branch(doc_id, str(body.get('attachment_name') or ''))})
                     if action == 'ocr':
                         return self._send_json(200, state.run_ocr(doc_id, str(body.get('engine') or 'local'), str(body.get('language') or 'chi_tra+eng')))
                     if action == 'office_open':

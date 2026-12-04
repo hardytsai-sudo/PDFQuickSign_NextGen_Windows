@@ -14,6 +14,7 @@ const state = {
   stampArmed: false,
   selectedStampIdx: null,
   clipboardRegion: null,
+  unlockedSignedDocs: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -91,37 +92,88 @@ $('btn-del-profile').onclick = async () => {
 };
 
 // ---------------- Tabs & Rendering ----------------
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function syncToolbarForActiveDoc() {
+  const cur = activeDoc();
+  const tb = $('sign-toolbar');
+  const viewBtn = $('btn-view-signoff');
+  const panel = $('sign-history-panel');
+  if (!tb) return;
+  const isSignedMinimal = !!(cur && cur.is_signed && !state.unlockedSignedDocs[cur.id]);
+  tb.classList.toggle('signed-minimal', isSignedMinimal);
+  if (isSignedMinimal && state.stampArmed) {
+    setStampArmed(false);
+  }
+  if (viewBtn) {
+    viewBtn.disabled = !cur;
+    const isOpen = !!(panel && !panel.classList.contains('hidden'));
+    viewBtn.classList.toggle('active', isOpen);
+  }
+}
+
 function renderDocTabs() {
-  const bar = $('doc-tabs-bar');
-  bar.innerHTML = '';
+  const bars = Array.from(document.querySelectorAll('[data-doc-tabs]'));
+  bars.forEach((bar) => { bar.innerHTML = ''; });
   if (!state.docs.length) {
-    bar.innerHTML = '<span class="muted">尚未開啟文件，請點右上角「＋ 開啟文件」或直接拖曳 PDF／Office 至此視窗。</span>';
+    bars.forEach((bar) => {
+      bar.innerHTML = '<span class="muted">尚未開啟文件，請點右上角「開啟文件」或直接拖曳 PDF／Office 至此視窗。</span>';
+    });
     $('btn-save-pdf').disabled = true;
     $('btn-ca-seal').disabled = true;
     $('empty-dropzone').classList.remove('hidden');
     $('office-panel').classList.add('hidden');
     $('page-wrapper').classList.add('hidden');
+    $('editor-wrapper').classList.add('hidden');
+    if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
     $('page-total-lbl').textContent = '/ —';
+    syncToolbarForActiveDoc();
     return;
   }
   const cur = activeDoc();
   $('btn-save-pdf').disabled = !cur || cur.kind !== 'pdf';
   $('btn-ca-seal').disabled = !cur || cur.kind !== 'pdf' || !state.isWindows;
 
+  const pdfSvg = '<svg class="ui-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  const offSvg = '<svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7h8M8 12h8M8 17h5"/></svg>';
+
   state.docs.forEach((doc) => {
-    const el = document.createElement('div');
-    el.className = 'doc-tab' + (doc.id === state.activeDocId ? ' active' : '');
-    const icon = doc.kind === 'office' ? '📘' : '📄';
-    el.innerHTML = `<span>${icon} ${doc.name}</span><span class="close-x" title="關閉">✕</span>`;
-    el.addEventListener('click', (e) => {
-      if (e.target.classList.contains('close-x')) closeDoc(doc.id);
-      else { state.activeDocId = doc.id; state.pageIndex = 0; renderDocTabs(); renderPage(); }
+    const iconSvg = doc.kind === 'office' ? offSvg : pdfSvg;
+    const fullName = String(doc.name ?? '');
+    const shortName = Array.from(fullName).slice(0, 10).join('');
+    const badgeHtml = doc.is_signed ? `<span class="doc-tab-sig-badge">${escapeHtml(doc.sig_badge || '已簽署')}</span>` : '';
+    bars.forEach((bar) => {
+      const el = document.createElement('div');
+      el.className = 'doc-tab' + (doc.id === state.activeDocId ? ' active' : '');
+      el.dataset.docId = doc.id;
+      el.innerHTML = `<span class="doc-tab-name" title="${escapeHtml(fullName)}" style="display:inline-flex;align-items:center;gap:5px;">${iconSvg}${escapeHtml(shortName)}</span>${badgeHtml}<span class="close-x" title="關閉">✕</span>`;
+      el.addEventListener('click', (e) => {
+        if (e.target.classList.contains('close-x')) {
+          closeDoc(doc.id);
+          return;
+        }
+        const editorActive = $('view-editor').classList.contains('active');
+        state.activeDocId = doc.id;
+        state.pageIndex = 0;
+        if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+        renderDocTabs();
+        if (editorActive && doc.kind === 'pdf') loadEditorPage();
+        else {
+          if (editorActive) switchView('sign');
+          renderPage();
+        }
+        syncToolbarForActiveDoc();
+      });
+      bar.appendChild(el);
     });
-    bar.appendChild(el);
   });
+  syncToolbarForActiveDoc();
 }
 
 async function closeDoc(docId) {
+  const editorActive = $('view-editor').classList.contains('active');
   await api(`/api/doc/${docId}/close`, { method: 'POST', body: '{}' });
   state.docs = state.docs.filter((d) => d.id !== docId);
   if (state.activeDocId === docId) {
@@ -129,7 +181,12 @@ async function closeDoc(docId) {
     state.pageIndex = 0;
   }
   renderDocTabs();
-  renderPage();
+  const next = activeDoc();
+  if (editorActive && next && next.kind === 'pdf') loadEditorPage();
+  else {
+    if (editorActive && next && next.kind !== 'pdf') switchView('sign');
+    renderPage();
+  }
 }
 
 function renderPage() {
@@ -178,6 +235,7 @@ function applyStampVisualContent(box, st, boxW, boxH) {
   const color = st.color || '#B3262D';
   const minSide = Math.max(16, Math.min(boxW, boxH));
   const bw = Math.max(2, Math.round(minSide * 0.045));
+  const dateScale = Math.max(0.3, Math.min(3, Number(st.date_size_pct ?? 100) / 100));
 
   const prof = (state.settings.profiles || {})[st.profile || state.settings.active_profile] || {};
   const imgB64 = st.image_b64 || prof.signature_png_b64 || state.settings.signature_png_b64;
@@ -200,7 +258,7 @@ function applyStampVisualContent(box, st, boxW, boxH) {
     visual.style.borderRadius = '50%';
     if (st.kind === 'round_date') {
       const lblSize = Math.max(9, Math.round(boxH * 0.20));
-      const dtSize = Math.max(8, Math.round(boxH * 0.16));
+      const dtSize = Math.max(5, Math.round(boxH * 0.16 * dateScale));
       const dtTxt = st.date_text || new Date().toISOString().slice(0, 10).replace(/-/g, '/');
       visual.innerHTML = `<div style="font-size:${lblSize}px;line-height:1.1;">${st.text || '簽署確認'}</div>
         <div style="width:78%;border-top:${Math.max(1, Math.round(bw * 0.6))}px solid ${color};border-bottom:${Math.max(1, Math.round(bw * 0.6))}px solid ${color};font-size:${dtSize}px;text-align:center;margin-top:${Math.max(2, Math.round(boxH * 0.04))}px;padding:1px 0;">${dtTxt}</div>`;
@@ -226,7 +284,7 @@ function applyStampVisualContent(box, st, boxW, boxH) {
     const dt = document.createElement('div');
     dt.className = 'stamp-date-tag';
     dt.style.color = color;
-    dt.style.fontSize = `${Math.max(9, Math.round(boxH * 0.26))}px`;
+    dt.style.fontSize = `${Math.max(5, Math.round(boxH * 0.26 * dateScale))}px`;
     dt.style.left = `${st.date_dx || 0}px`;
     dt.style.top = `calc(100% + ${st.date_dy ?? 4}px)`;
     dt.textContent = st.date_text || new Date().toISOString().slice(0, 10).replace(/-/g, '/');
@@ -266,6 +324,7 @@ function renderStamps() {
   stamps.forEach((st, idx) => {
     const box = document.createElement('div');
     box.className = 'stamp-box' + (state.selectedStampIdx === idx ? ' selected' : '');
+    box.dataset.stampIdx = String(idx);
     const boxW = st.w * pw, boxH = st.h * ph;
     box.style.left = `${st.x * pw}px`; box.style.top = `${st.y * ph}px`;
     box.style.width = `${boxW}px`; box.style.height = `${boxH}px`;
@@ -345,6 +404,8 @@ async function uploadFile(file) {
   switchView('sign');
   renderDocTabs();
   renderPage();
+  if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+  syncToolbarForActiveDoc();
   setStatus(`已開啟：${res.doc.name}`);
 }
 
@@ -441,7 +502,9 @@ function placeStampAt(normX, normY) {
     color: $('stamp-color-input').value,
     date_enabled: $('stamp-date-chk').checked,
     date_text: state.settings.date_auto === false && state.settings.date_value ? state.settings.date_value : new Date().toISOString().slice(0, 10).replace(/-/g, '/'),
-    date_dx: ((state.settings.stamp_presets || {})[kind] || {}).date_dx ?? prof.date_dx ?? 0, date_dy: ((state.settings.stamp_presets || {})[kind] || {}).date_dy ?? prof.date_dy ?? 4,
+    date_dx: ((state.settings.stamp_presets || {})[kind] || {}).date_dx ?? prof.date_dx ?? 0,
+    date_dy: ((state.settings.stamp_presets || {})[kind] || {}).date_dy ?? prof.date_dy ?? 4,
+    date_size_pct: ((state.settings.stamp_presets || {})[kind] || {}).date_size_pct ?? prof.date_size_pct ?? 100,
     x, y, w: defW, h: defH,
   });
   renderStamps();
@@ -507,6 +570,9 @@ $('btn-stage-signoff').onclick = async () => {
     const res = await api(`/api/doc/${d.id}/stage_signoff`, { method: 'POST', body: JSON.stringify({ action }) });
     state.docs.push(res.doc); state.activeDocId = res.doc.id; state.pageIndex = 0;
     renderDocTabs(); renderPage();
+    auditCache.delete(res.doc.id);
+    if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+    syncToolbarForActiveDoc();
     alert(`階段簽署留證完成（${res.method}）：\n${res.path}`);
   } catch (err) { alert('階段簽署失敗：' + err.message); }
 };
@@ -521,6 +587,9 @@ $('btn-ca-seal').onclick = async () => {
     const res = await api(`/api/doc/${d.id}/seal`, { method: 'POST', body: '{}' });
     state.docs.push(res.doc); state.activeDocId = res.doc.id; state.pageIndex = 0;
     renderDocTabs(); renderPage();
+    auditCache.delete(res.doc.id);
+    if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+    syncToolbarForActiveDoc();
     setStatus(`CA 數位簽章完成（共 ${res.sig_count || 1} 筆 /Sig）`);
     alert(`Windows CA 數位簽章已完成並驗證（/Sig 筆數：${res.sig_count || 1}）：\n${res.path}`);
   } catch (err) {
@@ -534,54 +603,186 @@ $('btn-ca-seal').onclick = async () => {
 $('btn-close-audit-modal').onclick = () => $('audit-modal').classList.add('hidden');
 $('audit-modal').addEventListener('click', (e) => { if (e.target === $('audit-modal')) $('audit-modal').classList.add('hidden'); });
 
-$('btn-verify-audit').onclick = async () => {
-  const d = activeDoc(); if (!d) return;
-  try {
-    setStatus('正在查驗 PDF 簽章與稽核證據…');
-    const res = await api(`/api/doc/${d.id}/verify_audit`, { method: 'POST', body: '{}' });
-    const body = $('audit-modal-body');
-    let html = `<div class="audit-section"><strong>文件名稱：</strong>${d.name}</div>`;
+const auditCache = new Map();
 
-    // 1. Adobe /Sig
-    const sigCount = res.adobe_signatures || 0;
-    html += `<div class="audit-section"><div><strong>Adobe 標準數位簽章 (/Sig)：</strong> ${sigCount > 0 ? `<span class="audit-badge-ok">共 ${sigCount} 筆</span>` : '<span class="audit-badge-warn">尚無標準數位簽章</span>'}</div>`;
-    if (res.adobe && res.adobe.signatures) {
-      res.adobe.signatures.forEach((s) => {
-        html += `<div style="margin-top:6px;">• 第 ${s.sequence} 筆｜簽署人：<strong>${s.name || '未記載'}</strong>｜原因：${s.reason || '—'}</div>`;
-      });
-      if (res.adobe.message) html += `<div class="muted" style="margin-top:4px;">${res.adobe.message}</div>`;
+function buildTimelineHtml(res, docId) {
+  let html = '';
+  const isOk = res.overall_ok !== false;
+  html += `<div class="sig-summary-box">
+    <div style="font-weight:700;margin-bottom:4px;">${res.is_signed ? (isOk ? '✅ ' : '⚠️ ') : 'ℹ️ '}${escapeHtml(res.headline || '')}</div>`;
+
+  if (res.changed_pages && res.changed_pages.length) {
+    html += `<div style="margin-top:6px;"><span>簽署變動頁碼（點擊跳轉）：</span><div style="margin-top:4px;">`;
+    res.changed_pages.forEach((pno) => {
+      html += `<button class="sig-page-chip" data-jump-page="${pno - 1}">第 ${pno} 頁</button>`;
+    });
+    html += `</div></div>`;
+  } else if (res.has_embedded_original) {
+    html += `<div class="muted" style="margin-top:4px;">與簽署前原稿比對：頁面無額外視覺變動（隱藏式留證／簽章）。</div>`;
+  }
+
+  if (res.has_embedded_original || (res.embedded_branches && res.embedded_branches.length)) {
+    html += `<div class="form-row" style="margin-top:8px;flex-wrap:wrap;">`;
+    if (res.has_embedded_original) {
+      html += `<button class="tool-btn" data-compare-orig="${escapeHtml(docId)}">🔍 開啟簽署前原稿左右比對</button>`;
     }
     html += `</div>`;
+  }
+  html += `</div>`;
 
-    // 2. Stage Signoff v2
-    if (res.v2) {
-      const ok = res.v2.valid;
-      html += `<div class="audit-section"><div><strong>階段簽署留證 (v2)：</strong> ${ok ? '<span class="audit-badge-ok">證據鏈完整</span>' : '<span class="audit-badge-warn">異常</span>'}</div>`;
-      html += `<div class="muted">${res.v2.message || ''}</div>`;
-      (res.v2.events || []).forEach((ev) => {
-        html += `<div style="margin-top:6px;">• #${ev.sequence} ${ev.account || ''}｜${ev.action || ''}｜${ev.confirmed_at_utc || ''}（${ev.trust_label || ''}）</div>`;
-      });
-      html += `</div>`;
+  const timeline = res.timeline || [];
+  if (!timeline.length) {
+    html += `<div class="muted" style="padding:6px 2px;">此文件尚未包含任何數位簽章 (/Sig)、階段簽署留證或平行會簽紀錄。</div>`;
+    return html;
+  }
+
+  html += `<div class="sig-timeline">`;
+  timeline.forEach((item) => {
+    const ok = item.status_ok !== false;
+    html += `<div class="sig-step-card ${ok ? '' : 'warn'}">
+      <div class="sig-step-top">
+        <span class="sig-step-cat">步驟 ${item.step}｜${escapeHtml(item.category)}</span>
+        <span class="${ok ? 'audit-badge-ok' : 'audit-badge-warn'}">${escapeHtml(item.method_badge || (ok ? '有效' : '注意'))}</span>
+      </div>
+      <div class="sig-step-row"><strong>簽署人：</strong>${escapeHtml(item.signer)}</div>
+      ${item.signer_detail ? `<div class="sig-step-row muted">${escapeHtml(item.signer_detail)}</div>` : ''}
+      <div class="sig-step-row"><strong>簽署時間：</strong>${escapeHtml(item.time || '—')}</div>
+      <div class="sig-step-row"><strong>簽署內容／意圖：</strong>${escapeHtml(item.action || '—')}</div>
+      ${item.location ? `<div class="sig-step-row"><strong>簽章範圍：</strong>${escapeHtml(item.location)} ${item.page_jump ? `<button class="sig-page-chip" data-jump-page="${item.page_jump - 1}">跳至第 ${item.page_jump} 頁</button>` : ''}</div>` : ''}
+      ${item.branch_attachment ? `<div class="sig-step-row" style="margin-top:6px;"><button class="tool-btn" data-open-branch="${escapeHtml(item.branch_attachment)}" data-doc-id="${escapeHtml(docId)}">📄 開啟此會簽分支檢視簽章</button></div>` : ''}
+      ${(item.notes && item.notes.length) ? `<div class="sig-step-notes">${item.notes.map((n) => `<div>• ${escapeHtml(n)}</div>`).join('')}</div>` : ''}
+    </div>`;
+  });
+  html += `</div>`;
+  return html;
+}
+
+function bindHistoryActions(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-jump-page]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = parseInt(btn.dataset.jumpPage, 10);
+      const d = activeDoc();
+      if (d && d.kind === 'pdf' && idx >= 0 && idx < d.page_count) {
+        state.pageIndex = idx;
+        switchView('sign');
+        renderPage();
+        $('audit-modal').classList.add('hidden');
+        setStatus(`已跳轉至簽署頁：第 ${idx + 1} 頁`);
+      }
+    };
+  });
+  container.querySelectorAll('[data-compare-orig]').forEach((btn) => {
+    btn.onclick = () => compareWithEmbeddedOriginal(btn.dataset.compareOrig);
+  });
+  container.querySelectorAll('[data-open-branch]').forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        setStatus('正在開啟平行會簽分支…');
+        const r = await api(`/api/doc/${btn.dataset.docId}/open_embedded_branch`, {
+          method: 'POST',
+          body: JSON.stringify({ attachment_name: btn.dataset.openBranch }),
+        });
+        state.docs.push(r.doc);
+        state.activeDocId = r.doc.id;
+        state.pageIndex = 0;
+        $('audit-modal').classList.add('hidden');
+        switchView('sign');
+        renderDocTabs();
+        renderPage();
+        if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+  syncToolbarForActiveDoc();
+      } catch (err) { alert('開啟會簽分支失敗：' + err.message); }
+    };
+  });
+}
+
+async function compareWithEmbeddedOriginal(docId) {
+  const signedId = docId || state.activeDocId;
+  if (!signedId) return;
+  try {
+    setStatus('正在擷取內嵌簽署前原稿…');
+    const r = await api(`/api/doc/${signedId}/open_embedded_original`, { method: 'POST', body: '{}' });
+    state.docs.push(r.doc);
+    renderDocTabs();
+    $('audit-modal').classList.add('hidden');
+    switchView('compare');
+    $('cmp-left-doc').value = r.doc.id;
+    $('cmp-right-doc').value = signedId;
+    state.cmpLeftPage = 0;
+    state.cmpRightPage = 0;
+    renderCompare();
+    setStatus('已開啟「簽署前原稿（左）」與「已簽署文件（右）」進行同步比對！');
+  } catch (err) { alert('無法開啟原稿：' + err.message); }
+}
+
+async function inspectActiveSigningHistory({ force = false, openModal = false } = {}) {
+  const d = activeDoc();
+  const panel = $('sign-history-panel');
+  const panelBody = $('sign-history-body');
+  if (!d) {
+    if (panel) panel.classList.add('hidden');
+    syncToolbarForActiveDoc();
+    return null;
+  }
+  try {
+    setStatus('正在讀取簽核內容與歷程…');
+    let res = !force ? auditCache.get(d.id) : null;
+    if (!res) {
+      res = await api(`/api/doc/${d.id}/verify_audit`, { method: 'POST', body: '{}' });
+      auditCache.set(d.id, res);
+    }
+    d.is_signed = !!res.is_signed;
+    if (res.timeline && res.timeline.length) {
+      d.sig_badge = `已簽署 (${res.timeline.length})`;
+      renderDocTabs();
     }
 
-    // 3. Parallel Merge
-    if (res.parallel) {
-      const ok = res.parallel.valid;
-      html += `<div class="audit-section"><div><strong>平行會簽合併紀錄：</strong> ${ok ? `<span class="audit-badge-ok">共 ${res.parallel.branch_count} 份分支通過</span>` : '<span class="audit-badge-warn">異常</span>'}</div>`;
-      (res.parallel.branches || []).forEach((b, i) => {
-        html += `<div style="margin-top:6px;">• 分支 ${i + 1}：${b.account || ''}｜${b.action || ''}｜${b.confirmed_at_utc || ''}</div>`;
-      });
-      html += `</div>`;
+    if (panelBody) {
+      panelBody.innerHTML = buildTimelineHtml(res, d.id);
+      bindHistoryActions(panelBody);
     }
 
-    if (!sigCount && !res.v2 && !res.parallel) {
-      html += `<div class="audit-section muted">此 PDF 目前為未簽署文件（未偵測到 Adobe /Sig、階段簽署留證或平行會簽紀錄）。</div>`;
+    if (openModal) {
+      const mBody = $('audit-modal-body');
+      mBody.innerHTML = `<div class="audit-section"><strong>文件名稱：</strong>${escapeHtml(d.name)}</div>` + buildTimelineHtml(res, d.id);
+      bindHistoryActions(mBody);
+      $('audit-modal').classList.remove('hidden');
     }
-    body.innerHTML = html;
-    $('audit-modal').classList.remove('hidden');
-    setStatus('稽核查驗完成。');
-  } catch (err) { alert('查驗失敗：' + err.message); }
-};
+    syncToolbarForActiveDoc();
+    setStatus('簽核歷程載入完成');
+    return res;
+  } catch (err) {
+    alert('檢視簽核失敗：' + err.message);
+    return null;
+  }
+}
+
+async function toggleSignoffHistoryPanel(forceOpen = null) {
+  const d = activeDoc();
+  if (!d) return alert('請先開啟文件。');
+  const panel = $('sign-history-panel');
+  if (!panel) return;
+  const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !shouldOpen);
+  syncToolbarForActiveDoc();
+  if (shouldOpen) {
+    await inspectActiveSigningHistory({ force: false });
+  }
+}
+
+if ($('btn-view-signoff')) {
+  $('btn-view-signoff').onclick = () => toggleSignoffHistoryPanel();
+}
+if ($('btn-close-history')) {
+  $('btn-close-history').onclick = () => {
+    $('sign-history-panel').classList.add('hidden');
+    syncToolbarForActiveDoc();
+  };
+}
+if ($('btn-refresh-history')) {
+  $('btn-refresh-history').onclick = () => inspectActiveSigningHistory({ force: true });
+}
 
 $('btn-run-ocr').onclick = async () => {
   const d = activeDoc(); if (!d || d.kind !== 'pdf') return alert('請先開啟 PDF。');
@@ -610,7 +811,7 @@ $('btn-outlook-import').onclick = async () => {
     const res = await api('/api/outlook/import', { method: 'POST', body: '{}' });
     res.docs.forEach((d) => state.docs.push(d));
     state.activeDocId = res.docs[0].id; state.pageIndex = 0;
-    renderDocTabs(); renderPage();
+    renderDocTabs(); renderPage(); if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden'); syncToolbarForActiveDoc();
     setStatus(`已從 Outlook 匯入 ${res.docs.length} 份文件`);
   } catch (err) { alert('Outlook 匯入失敗：' + err.message); }
 };
@@ -806,6 +1007,7 @@ const edState = {
   bold: false,
   italic: false,
   inlineEl: null,
+  loadToken: 0,
 };
 
 function setEditorMode(mode) {
@@ -843,6 +1045,7 @@ function syncEditorSelectionUI() {
 }
 
 async function loadEditorPage() {
+  const loadToken = ++edState.loadToken;
   clearInlineEditor();
   edState.selectedObjs = [];
   const d = activeDoc();
@@ -851,8 +1054,10 @@ async function loadEditorPage() {
   const img = $('editor-page-img');
   img.src = `/api/doc/${d.id}/page/${state.pageIndex}?scale=${state.zoom}&t=${Date.now()}`;
   img.onload = async () => {
+    if (loadToken !== edState.loadToken || activeDoc()?.id !== d.id) return;
     try {
       const res = await api(`/api/doc/${d.id}/editor/objects`, { method: 'POST', body: JSON.stringify({ page: state.pageIndex }) });
+      if (loadToken !== edState.loadToken || activeDoc()?.id !== d.id) return;
       state.editorObjects = res.objects || [];
       renderEditorOverlay(d);
     } catch (err) { setStatus('載入編輯物件失敗：' + err.message); }
@@ -1316,7 +1521,7 @@ $('btn-audit-scan').onclick = async () => {
       tr.querySelector('button').onclick = async () => {
         const opened = await api('/api/doc/open_path', { method: 'POST', body: JSON.stringify({ path: r.path }) });
         state.docs.push(opened.doc); state.activeDocId = opened.doc.id; state.pageIndex = 0;
-        switchView('sign'); renderDocTabs(); renderPage();
+        switchView('sign'); renderDocTabs(); renderPage(); if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden'); syncToolbarForActiveDoc();
       };
       tbody.appendChild(tr);
     });
@@ -1339,16 +1544,48 @@ $('btn-parallel-merge').onclick = async () => {
   try {
     const res = await api('/api/parallel/merge', { method: 'POST', body: JSON.stringify({ paths }) });
     state.docs.push(res.doc); state.activeDocId = res.doc.id; state.pageIndex = 0;
-    switchView('sign'); renderDocTabs(); renderPage();
+    switchView('sign'); renderDocTabs(); renderPage(); auditCache.delete(res.doc.id); if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden'); syncToolbarForActiveDoc();
     alert('平行會簽合併完成：\n' + res.path);
   } catch (err) { alert('合併失敗：' + err.message); }
 };
 
 // ---------------- 6. Mermaid Studio & AI Chat ----------------
+let mermaidLoadToken = 0;
+let mermaidReloadTimer = null;
+const mermaidAutoReloadedUrls = new Set();
+
 function loadMermaidIframe() {
   const url = ($('mermaid-url-input').value || state.settings.mermaid_url || 'http://127.0.0.1:5380').trim();
-  if (url) $('mermaid-iframe').src = url;
+  if (!url) return;
+  const frame = $('mermaid-iframe');
+  const token = ++mermaidLoadToken;
+  if (mermaidReloadTimer) clearTimeout(mermaidReloadTimer);
+
+  // Mermaid Studio is an external SPA.  Give the newly-visible iframe one
+  // painted layout before navigation so its icon/layout bootstrap sees the
+  // correct dimensions on the first visit.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (token !== mermaidLoadToken) return;
+    frame.dataset.mermaidUrl = url;
+    frame.src = url;
+  }));
 }
+
+$('mermaid-iframe').addEventListener('load', () => {
+  const frame = $('mermaid-iframe');
+  const url = frame.dataset.mermaidUrl;
+  if (!url || mermaidAutoReloadedUrls.has(url)) return;
+  mermaidAutoReloadedUrls.add(url);
+
+  // The Studio occasionally completes its first document load before its
+  // icon assets are ready.  Repeat that initial navigation once, which is the
+  // same recovery as a manual refresh but avoids an endless reload loop.
+  mermaidReloadTimer = setTimeout(() => {
+    if (frame.dataset.mermaidUrl === url) frame.src = url;
+    mermaidReloadTimer = null;
+  }, 700);
+});
+
 $('btn-mermaid-load').onclick = loadMermaidIframe;
 $('ai-float-fab').onclick = () => { $('ai-chat-panel').classList.remove('hidden'); $('ai-float-fab').classList.add('hidden'); };
 $('btn-ai-minimize').onclick = () => { $('ai-chat-panel').classList.add('hidden'); $('ai-float-fab').classList.remove('hidden'); };
@@ -1420,6 +1657,7 @@ function syncStampSettingsForm() {
   $('set-st-date-enabled').checked = preset.date_enabled !== false;
   $('set-st-dx').value = String(preset.date_dx ?? 0);
   $('set-st-dy').value = String(preset.date_dy ?? 4);
+  $('set-st-date-size').value = String(preset.date_size_pct ?? 100);
   renderStampLivePreview();
 }
 
@@ -1438,6 +1676,7 @@ function renderStampLivePreview() {
     : ($('set-date-value').value.trim() || new Date().toISOString().slice(0, 10).replace(/-/g, '/'));
   const dx = parseInt($('set-st-dx').value, 10) || 0;
   const dy = parseInt($('set-st-dy').value, 10) || 4;
+  const dateScale = Math.max(0.3, Math.min(3, (parseFloat($('set-st-date-size').value) || 100) / 100));
 
   // Map page percentage to preview stage (base ~ 320px virtual page width)
   const wPx = Math.max(28, Math.min(210, Math.round(wPct * 3.8)));
@@ -1463,7 +1702,7 @@ function renderStampLivePreview() {
     }
   } else if (kind === 'round_date') {
     box.innerHTML = `<div style="font-size:11px;line-height:1.1;">${text || '簽署確認'}</div>
-      <div style="width:76%;border-top:1px solid ${color};border-bottom:1px solid ${color};font-size:10px;text-align:center;margin-top:3px;padding:1px 0;">${dtText}</div>`;
+      <div style="width:76%;border-top:1px solid ${color};border-bottom:1px solid ${color};font-size:${Math.max(5, Math.round(10 * dateScale))}px;text-align:center;margin-top:3px;padding:1px 0;">${dtText}</div>`;
   } else if (kind === 'check') {
     box.innerHTML = `<span style="font-size:${Math.max(18, Math.round(hPx * 0.75))}px;line-height:1;">✓</span>`;
   } else if (kind === 'cross') {
@@ -1476,7 +1715,7 @@ function renderStampLivePreview() {
     const dt = document.createElement('div');
     dt.className = 'stamp-date-tag';
     dt.style.color = color;
-    dt.style.fontSize = `${Math.max(9, Math.round(hPx * 0.26))}px`;
+    dt.style.fontSize = `${Math.max(5, Math.round(hPx * 0.26 * dateScale))}px`;
     dt.style.left = `${dx}px`;
     dt.style.top = `calc(100% + ${dy}px)`;
     dt.textContent = dtText;
@@ -1519,7 +1758,7 @@ function renderStampLivePreview() {
 }
 
 $('set-stamp-kind').onchange = syncStampSettingsForm;
-['set-st-text', 'set-st-color', 'set-st-w', 'set-st-h', 'set-st-date-enabled', 'set-date-auto', 'set-date-value', 'set-st-dx', 'set-st-dy']
+['set-st-text', 'set-st-color', 'set-st-w', 'set-st-h', 'set-st-date-enabled', 'set-date-auto', 'set-date-value', 'set-st-dx', 'set-st-dy', 'set-st-date-size']
   .forEach((id) => {
     const el = $(id);
     if (el) { el.addEventListener('input', renderStampLivePreview); el.addEventListener('change', renderStampLivePreview); }
@@ -1545,6 +1784,7 @@ async function saveAllSettings() {
     date_enabled: $('set-st-date-enabled').checked,
     date_dx: parseInt($('set-st-dx').value, 10) || 0,
     date_dy: parseInt($('set-st-dy').value, 10) || 4,
+    date_size_pct: Math.max(30, Math.min(300, parseFloat($('set-st-date-size').value) || 100)),
   };
 
   const res = await api('/api/settings', {
@@ -1632,7 +1872,7 @@ $('plugin-zip-input').addEventListener('change', async (e) => {
 async function init() {
   const h = await api('/api/health');
   state.isWindows = !!h.is_windows;
-  $('platform-pill').textContent = h.platform + (h.is_windows ? ' · WebView2 完整版' : ' · 跨平台模式');
+  if ($('platform-pill')) $('platform-pill').textContent = '';
   const s = await api('/api/settings');
   state.settings = s.settings;
   document.body.dataset.theme = state.settings.theme || 'light';
@@ -1664,6 +1904,8 @@ async function init() {
     state.pageIndex = 0;
     renderDocTabs();
     renderPage();
+    if ($('sign-history-panel')) $('sign-history-panel').classList.add('hidden');
+  syncToolbarForActiveDoc();
   }
   setStatus('就緒');
 }
@@ -1673,3 +1915,316 @@ $('set-theme').addEventListener('change', () => { document.body.dataset.theme = 
 $('set-ui-scale').addEventListener('change', () => {
   document.documentElement.style.setProperty('--ui-scale', String((parseInt($('set-ui-scale').value, 10) || 100) / 100));
 });
+
+
+// ---------------- Custom Mouse Right-Click Context Menu ----------------
+function hideContextMenu() {
+  const menu = $('ctx-menu');
+  if (menu) menu.classList.add('hidden');
+}
+
+function showContextMenu(x, y, items) {
+  const menu = $('ctx-menu');
+  if (!menu || !items.length) return;
+  menu.innerHTML = '';
+  items.forEach((it) => {
+    if (it.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'ctx-sep';
+      menu.appendChild(sep);
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ctx-item' + (it.danger ? ' danger' : '');
+    btn.disabled = !!it.disabled;
+    btn.innerHTML = `<span>${escapeHtml(it.label)}</span>${it.kbd ? `<span class="ctx-kbd">${escapeHtml(it.kbd)}</span>` : ''}`;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      hideContextMenu();
+      if (!it.disabled && typeof it.action === 'function') it.action();
+    });
+    menu.appendChild(btn);
+  });
+
+  menu.classList.remove('hidden');
+  const rect = menu.getBoundingClientRect();
+  const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+  menu.style.left = `${Math.min(x, maxX)}px`;
+  menu.style.top = `${Math.min(y, maxY)}px`;
+}
+
+function placeQuickKindAt(kind, nx, ny) {
+  const prevKind = $('stamp-kind-select').value;
+  $('stamp-kind-select').value = kind;
+  syncToolbarFromStampKind();
+  placeStampAt(nx, ny);
+  $('stamp-kind-select').value = prevKind;
+  syncToolbarFromStampKind();
+}
+
+window.addEventListener('contextmenu', (e) => {
+  // Allow native menu only inside external Mermaid iframe
+  if (e.target && e.target.tagName === 'IFRAME') return;
+  e.preventDefault();
+
+  const target = e.target;
+  const tag = target ? target.tagName : '';
+
+  // 1. Input / Textarea right-click menu (Cut / Copy / Paste / Select All)
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    const inp = target;
+    inp.focus();
+    const hasSel = typeof inp.selectionStart === 'number' && inp.selectionStart !== inp.selectionEnd;
+    const isReadOnly = inp.readOnly || inp.disabled;
+    showContextMenu(e.clientX, e.clientY, [
+      {
+        label: '✂ 剪下', kbd: 'Ctrl+X', disabled: !hasSel || isReadOnly,
+        action: async () => {
+          const selected = inp.value.slice(inp.selectionStart, inp.selectionEnd);
+          try { await navigator.clipboard.writeText(selected); } catch (_) { document.execCommand('copy'); }
+          const s = inp.selectionStart;
+          inp.setRangeText('', inp.selectionStart, inp.selectionEnd, 'end');
+          inp.selectionStart = inp.selectionEnd = s;
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+      },
+      {
+        label: '📋 複製', kbd: 'Ctrl+C', disabled: !hasSel,
+        action: async () => {
+          const selected = inp.value.slice(inp.selectionStart, inp.selectionEnd);
+          try { await navigator.clipboard.writeText(selected); } catch (_) { document.execCommand('copy'); }
+        },
+      },
+      {
+        label: '📄 貼上', kbd: 'Ctrl+V', disabled: isReadOnly,
+        action: async () => {
+          try {
+            const txt = await navigator.clipboard.readText();
+            if (typeof inp.selectionStart === 'number') {
+              inp.setRangeText(txt, inp.selectionStart, inp.selectionEnd, 'end');
+            } else {
+              inp.value += txt;
+            }
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          } catch (_) {
+            document.execCommand('paste');
+          }
+        },
+      },
+      { sep: true },
+      { label: '▣ 全選', kbd: 'Ctrl+A', action: () => inp.select() },
+    ]);
+    return;
+  }
+
+  // 2. Document Tab right-click menu
+  const tabEl = target.closest && target.closest('.doc-tab');
+  if (tabEl && tabEl.dataset.docId) {
+    const tabDocId = tabEl.dataset.docId;
+    showContextMenu(e.clientX, e.clientY, [
+      {
+        label: '📜 查看簽署內容與過程',
+        action: () => {
+          state.activeDocId = tabDocId;
+          state.pageIndex = 0;
+          switchView('sign');
+          renderDocTabs();
+          renderPage();
+          toggleSignoffHistoryPanel(true);
+        },
+      },
+      { sep: true },
+      { label: '✕ 關閉此文件分頁', danger: true, action: () => closeDoc(tabDocId) },
+      {
+        label: '✕ 關閉其他文件分頁',
+        disabled: state.docs.length <= 1,
+        action: async () => {
+          const others = state.docs.filter((d) => d.id !== tabDocId).map((d) => d.id);
+          for (const oid of others) await closeDoc(oid);
+        },
+      },
+    ]);
+    return;
+  }
+
+  const doc = activeDoc();
+
+  // 3. Signing Workspace right-click on an existing stamp (.stamp-box)
+  const stampBox = target.closest && target.closest('.stamp-box');
+  if (stampBox && $('view-sign').classList.contains('active') && doc && doc.kind === 'pdf') {
+    const idx = parseInt(stampBox.dataset.stampIdx, 10);
+    const stamps = currentStamps();
+    const st = stamps[idx];
+    if (st) {
+      state.selectedStampIdx = idx;
+      renderStamps();
+      const items = [
+        {
+          label: '⎘ 複製此簽章／印章',
+          action: () => {
+            const copy = JSON.parse(JSON.stringify(st));
+            copy.x = Math.min(1 - copy.w, copy.x + 0.03);
+            copy.y = Math.min(1 - copy.h, copy.y + 0.03);
+            stamps.push(copy);
+            state.selectedStampIdx = stamps.length - 1;
+            renderStamps();
+            syncStamps();
+          },
+        },
+        {
+          label: st.date_enabled ? '📅 隱藏此印章日期' : '📅 顯示此印章日期',
+          disabled: st.kind === 'round_date',
+          action: () => {
+            st.date_enabled = !st.date_enabled;
+            renderStamps();
+            syncStamps();
+          },
+        },
+      ];
+      if (!['image', 'check', 'cross'].includes(st.kind)) {
+        items.push({
+          label: '✎ 修改印章文字…',
+          action: () => {
+            const next = prompt('輸入印章文字：', st.text || '');
+            if (next !== null) {
+              st.text = next.trim();
+              renderStamps();
+              syncStamps();
+            }
+          },
+        });
+      }
+      items.push({ sep: true });
+      items.push({
+        label: '🗑 刪除此簽章', kbd: 'Delete', danger: true,
+        action: () => {
+          stamps.splice(idx, 1);
+          state.selectedStampIdx = null;
+          renderStamps();
+          syncStamps();
+        },
+      });
+      showContextMenu(e.clientX, e.clientY, items);
+      return;
+    }
+  }
+
+  // 4. Signing Workspace right-click on PDF page (#page-wrapper / #stamp-layer)
+  const pageWrap = target.closest && target.closest('#page-wrapper');
+  if (pageWrap && $('view-sign').classList.contains('active') && doc && doc.kind === 'pdf') {
+    const rect = $('stamp-layer').getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const kindLabel = $('stamp-kind-select').selectedOptions[0] ? $('stamp-kind-select').selectedOptions[0].textContent : '簽章';
+    if (doc.is_signed && !state.unlockedSignedDocs[doc.id]) {
+      showContextMenu(e.clientX, e.clientY, [
+        { label: '🛡 檢視簽核歷程', action: () => toggleSignoffHistoryPanel(true) },
+        { sep: true },
+        { label: '＋ 放大頁面', kbd: 'Ctrl++', action: () => $('btn-zoom-in').click() },
+        { label: '－ 縮小頁面', kbd: 'Ctrl+-', action: () => $('btn-zoom-out').click() },
+        { label: '⇔ 符合寬度', kbd: 'Ctrl+0', action: () => $('btn-zoom-fit').click() },
+        { sep: true },
+        {
+          label: '✒ 展開後續簽署工具列（多人續簽）',
+          action: () => {
+            state.unlockedSignedDocs[doc.id] = true;
+            syncToolbarForActiveDoc();
+            setStatus('已展開簽署工具列，可進行後續階段簽署。');
+          },
+        },
+      ]);
+      return;
+    }
+    const ctxItems = [
+      { label: `✒ 在此處放置「${kindLabel}」`, action: () => placeStampAt(nx, ny) },
+      { label: '✓ 在此處打勾', action: () => placeQuickKindAt('check', nx, ny) },
+      { label: '✕ 在此處打叉', action: () => placeQuickKindAt('cross', nx, ny) },
+      { label: '💮 在此處蓋圓形日期章', action: () => placeQuickKindAt('round_date', nx, ny) },
+      { sep: true },
+      { label: '↺ 頁面左轉 90°', action: () => rotateCurrent(-90) },
+      { label: '↻ 頁面右轉 90°', action: () => rotateCurrent(90) },
+      { label: '＋ 放大頁面', kbd: 'Ctrl++', action: () => $('btn-zoom-in').click() },
+      { label: '－ 縮小頁面', kbd: 'Ctrl+-', action: () => $('btn-zoom-out').click() },
+      { sep: true },
+      { label: '🛡 檢視簽核歷程', action: () => toggleSignoffHistoryPanel() },
+      { label: '💾 儲存 PDF', kbd: 'Ctrl+S', action: () => $('btn-save-pdf').click() },
+    ];
+    if (doc.is_signed && state.unlockedSignedDocs[doc.id]) {
+      ctxItems.push({
+        label: '◂ 收合回精簡檢視工具列',
+        action: () => {
+          delete state.unlockedSignedDocs[doc.id];
+          syncToolbarForActiveDoc();
+        },
+      });
+    }
+    showContextMenu(e.clientX, e.clientY, ctxItems);
+    return;
+  }
+
+  // 5. PDF Editor right-click menu (#editor-wrapper)
+  const edWrap = target.closest && target.closest('#editor-wrapper');
+  if (edWrap && $('view-editor').classList.contains('active') && doc && doc.kind === 'pdf') {
+    const objBox = target.closest && target.closest('.ed-obj-box');
+    const overlayRect = $('editor-overlay').getBoundingClientRect();
+    const px = e.clientX - overlayRect.left;
+    const py = e.clientY - overlayRect.top;
+    const items = [];
+    if (objBox && objBox.dataset.objIdx !== undefined) {
+      const obj = state.editorObjects[parseInt(objBox.dataset.objIdx, 10)];
+      if (obj) {
+        if (!edState.selectedObjs.includes(obj)) {
+          edState.selectedObjs = [obj];
+          syncEditorSelectionUI();
+        }
+        if (obj.kind === 'text') {
+          items.push({ label: '✎ 原地編輯此段文字', action: () => openInlineEditForSpan(doc, obj) });
+          items.push({ label: '🎨 套用工具列字級／顏色格式', action: () => $('ed-apply-fmt-btn').click() });
+        }
+        items.push({ label: `🗑 刪除選取物件 (${edState.selectedObjs.length})`, kbd: 'Delete', danger: true, action: () => deleteSelectedEditorObj() });
+        items.push({ sep: true });
+      }
+    }
+    items.push({ label: 'T 在此處新增文字', action: () => openInlineNewText(doc, px, py) });
+    items.push({ label: '✂ 切換為「框選複製」模式', action: () => setEditorMode('crop_copy') });
+    items.push({
+      label: '📋 在此處貼上已複製區域', kbd: 'Ctrl+V', disabled: !state.clipboardRegion,
+      action: async () => {
+        if (!state.clipboardRegion) return;
+        const { sx, sy } = editorScales(doc);
+        const r = await api(`/api/doc/${doc.id}/editor/insert_image`, {
+          method: 'POST',
+          body: JSON.stringify({
+            page: state.pageIndex, x: px / sx, y: py / sy,
+            width: Math.max(40, state.clipboardRegion.width_pt || 180),
+            data_b64: state.clipboardRegion.data_b64,
+          }),
+        });
+        Object.assign(doc, r.doc);
+        await loadEditorPage();
+      },
+    });
+    items.push({ sep: true });
+    items.push({ label: '↶ 復原', kbd: 'Ctrl+Z', action: () => $('ed-undo-btn').click() });
+    items.push({ label: '↷ 重做', kbd: 'Ctrl+Y', action: () => $('ed-redo-btn').click() });
+    items.push({ label: '⇄ 尋找與取代…', action: () => $('ed-find-replace-btn').click() });
+    showContextMenu(e.clientX, e.clientY, items);
+    return;
+  }
+
+  // 6. General workspace fallback right-click menu
+  showContextMenu(e.clientX, e.clientY, [
+    { label: '📂 開啟 PDF／Office 文件…', action: () => $('file-upload-input').click() },
+    { label: '📄 新增空白 PDF', action: () => $('btn-new-blank').click() },
+    { sep: true },
+    { label: '🛡 檢視簽核歷程', disabled: !doc, action: () => toggleSignoffHistoryPanel(true) },
+  ]);
+});
+
+window.addEventListener('click', hideContextMenu);
+window.addEventListener('blur', hideContextMenu);
+window.addEventListener('resize', hideContextMenu);
+document.addEventListener('scroll', hideContextMenu, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideContextMenu(); });

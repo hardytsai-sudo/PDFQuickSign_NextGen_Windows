@@ -32,7 +32,7 @@ body { display: flex; flex-direction: column; }
 .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
 .view.active { display: flex; }
 .doc-tabs-bar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
-.doc-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; font-size: 12px; background: var(--bg); color: var(--text); }
+.doc-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; font-size: 12px; white-space: nowrap; background: var(--bg); color: var(--text); }
 .doc-tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
 .doc-tab .close-x { font-weight: 700; opacity: 0.75; }
 .sign-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -52,7 +52,7 @@ body { display: flex; flex-direction: column; }
 .stamp-box img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .stamp-del { position: absolute; top: -10px; right: -10px; width: 19px; height: 19px; border-radius: 50%; border: none; background: var(--danger); color: #fff; font-size: 10px; cursor: pointer; }
 .stamp-resize { position: absolute; right: -5px; bottom: -5px; width: 11px; height: 11px; background: #245e9f; border: 2px solid #fff; cursor: nwse-resize; }
-.stamp-date-tag { position: absolute; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: move; background: rgba(255,255,255,0.7); padding: 0 3px; border-radius: 3px; }
+.stamp-date-tag { position: absolute; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: move; background: transparent; padding: 0; border-radius: 0; }
 .split-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
 .split-pane { overflow: auto; border-right: 1px solid var(--border); padding: 14px; text-align: center; background: var(--bg); }
 .split-pane img { max-width: 100%; box-shadow: 0 4px 14px rgba(0,0,0,0.15); background: #fff; }
@@ -185,3 +185,226 @@ body[data-theme="lavender"] {
 .audit-section { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .audit-badge-ok { display: inline-block; background: #168362; color: #fff; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
 .audit-badge-warn { display: inline-block; background: #b86614; color: #fff; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+
+
+/* Signed Document Banner & Signing Process Drawer */
+.doc-tab-sig-badge {
+  background: rgba(22, 131, 98, 0.16);
+  color: #12774f;
+  border: 1px solid rgba(22, 131, 98, 0.4);
+  border-radius: 99px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.doc-tab.active .doc-tab-sig-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+.signed-doc-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(22, 131, 98, 0.12);
+  border-bottom: 1px solid rgba(22, 131, 98, 0.35);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.signed-doc-banner.warn {
+  background: rgba(184, 102, 20, 0.14);
+  border-bottom-color: rgba(184, 102, 20, 0.4);
+}
+.signed-banner-main { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.signed-banner-badge {
+  background: var(--success);
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.signed-doc-banner.warn .signed-banner-badge { background: #b86614; }
+.signed-banner-actions { display: flex; align-items: center; gap: 6px; }
+
+.sign-workspace-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  min-height: 0;
+}
+.sign-history-panel {
+  width: 360px;
+  max-width: 42vw;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.sign-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  background: var(--bg);
+}
+.sign-history-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.sig-summary-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  margin-bottom: 10px;
+}
+.sig-page-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  margin: 2px 4px 2px 0;
+  border-radius: 99px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+}
+.sig-page-chip:hover { opacity: 0.88; }
+.sig-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sig-step-card {
+  position: relative;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--success);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--bg);
+}
+.sig-step-card.warn { border-left-color: #b86614; }
+.sig-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.sig-step-cat { font-weight: 700; color: var(--primary); font-size: 12px; }
+.sig-step-row { margin-top: 3px; word-break: break-all; }
+.sig-step-notes {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Custom Mouse Right-Click Context Menu */
+.ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 210px;
+  max-width: 290px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 5px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  user-select: none;
+  font-size: 12.5px;
+}
+.ctx-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.ctx-item:hover:not(:disabled) {
+  background: var(--primary);
+  color: #ffffff;
+}
+.ctx-item:hover:not(:disabled) .ctx-kbd {
+  color: rgba(255, 255, 255, 0.85);
+}
+.ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ctx-item.danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: #ffffff;
+}
+.ctx-kbd {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ctx-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+
+/* Leading App ICO & Crisp Vector Toolbar Icons */
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app-brand-ico {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 5px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
+}
+.ui-ico {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.nav-btn, .tool-btn, label.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Signed Document Minimal Toolbar Mode: hide clutter, keep only navigation/zoom + single 檢視簽核 button */
+.sign-toolbar.signed-minimal .edit-only-ctrl {
+  display: none !important;
+}
+#btn-view-signoff.active {
+  background: var(--success);
+  box-shadow: 0 0 0 2px rgba(22, 131, 98, 0.28);
+}

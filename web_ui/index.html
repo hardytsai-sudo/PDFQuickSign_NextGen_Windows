@@ -3,61 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PDFQuickSign NextGen｜Windows 原生 WebView2 完整工作區</title>
+  <title>&#8203;</title>
+  <link rel="icon" href="/favicon.ico" type="image/x-icon" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body data-theme="light">
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-badge">QS</span>
-      <span class="brand-title">PDFQuickSign NextGen</span>
-      <span id="platform-pill" class="pill">檢查環境…</span>
+    <div class="topbar-left">
+      <img src="/api/app_icon.png" class="app-brand-ico" alt="" draggable="false" />
+      <nav class="nav-tabs">
+        <button class="nav-btn active" data-view="sign">
+          <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>簽署工作區
+        </button>
+        <button class="nav-btn" data-view="compare">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>左右比較
+        </button>
+        <button class="nav-btn" data-view="organize">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>頁面整理
+        </button>
+        <button class="nav-btn" data-view="editor">
+          <svg class="ui-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15h6M9 11h3"/></svg>PDF 編輯
+        </button>
+        <button class="nav-btn" data-view="audit">
+          <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>簽章盤點
+        </button>
+        <button class="nav-btn" data-view="mermaid">
+          <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 11 15.5M15.5 7.5 13 15.5"/></svg>Mermaid &amp; AI
+        </button>
+        <button class="nav-btn" data-view="settings">
+          <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1.09H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>系統設定
+        </button>
+      </nav>
     </div>
-    <nav class="nav-tabs">
-      <button class="nav-btn active" data-view="sign">簽署工作區</button>
-      <button class="nav-btn" data-view="compare">左右比較</button>
-      <button class="nav-btn" data-view="organize">頁面整理</button>
-      <button class="nav-btn" data-view="editor">PDF 編輯</button>
-      <button class="nav-btn" data-view="audit">簽章盤點</button>
-      <button class="nav-btn" data-view="mermaid">Mermaid & AI</button>
-      <button class="nav-btn" data-view="settings">系統設定</button>
-    </nav>
     <div class="top-actions">
       <label class="btn btn-primary">
-        ＋ 開啟文件
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>開啟文件
         <input type="file" id="file-upload-input" accept=".pdf,.docx,.xlsx,.pptx" multiple hidden />
       </label>
-      <button id="btn-new-blank" class="btn btn-secondary">空白 PDF</button>
-      <button id="btn-save-pdf" class="btn btn-success" disabled>儲存</button>
-      <button id="btn-ca-seal" class="btn btn-accent" disabled>CA 簽章</button>
+      <button id="btn-new-blank" class="btn btn-secondary">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 11v6M9 14h6"/></svg>空白 PDF
+      </button>
+      <button id="btn-save-pdf" class="btn btn-success" disabled>
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>儲存
+      </button>
+      <button id="btn-ca-seal" class="btn btn-accent" disabled>
+        <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>CA 簽章
+      </button>
     </div>
   </header>
 
   <main class="main-area">
     <!-- 1. SIGNING WORKSPACE -->
     <section id="view-sign" class="view active">
-      <div class="doc-tabs-bar" id="doc-tabs-bar">
+      <div class="doc-tabs-bar" id="doc-tabs-bar" data-doc-tabs>
         <span class="muted">尚未開啟文件，請點右上角「＋ 開啟文件」或直接拖曳 PDF／Office 至此視窗。</span>
       </div>
 
-      <div class="sign-toolbar">
+      <div id="sign-toolbar" class="sign-toolbar">
         <div class="tool-group">
-          <button class="tool-btn" id="btn-prev-page">◀</button>
+          <button class="tool-btn" id="btn-prev-page" title="上一頁">◀</button>
           <input id="page-jump-input" class="text-input" style="width:44px;text-align:center;" value="1" />
           <span id="page-total-lbl" class="muted">/ —</span>
-          <button class="tool-btn" id="btn-next-page">▶</button>
+          <button class="tool-btn" id="btn-next-page" title="下一頁">▶</button>
         </div>
         <div class="divider"></div>
         <div class="tool-group">
-          <button class="tool-btn" id="btn-rot-left">↺ 左轉</button>
-          <button class="tool-btn" id="btn-rot-right">↻ 右轉</button>
-          <button class="tool-btn" id="btn-zoom-out">－</button>
+          <button class="tool-btn edit-only-ctrl" id="btn-rot-left">↺ 左轉</button>
+          <button class="tool-btn edit-only-ctrl" id="btn-rot-right">↻ 右轉</button>
+          <button class="tool-btn" id="btn-zoom-out" title="縮小">－</button>
           <span id="zoom-indicator" class="page-indicator">125%</span>
-          <button class="tool-btn" id="btn-zoom-in">＋</button>
+          <button class="tool-btn" id="btn-zoom-in" title="放大">＋</button>
           <button class="tool-btn" id="btn-zoom-fit">符合寬度</button>
         </div>
-        <div class="divider"></div>
-        <div class="tool-group">
+
+        <div class="divider edit-only-ctrl"></div>
+        <div class="tool-group edit-only-ctrl">
           <select id="profile-select" class="select-input" title="簽名 Profile"></select>
           <select id="stamp-kind-select" class="select-input">
             <option value="image">圖片簽名 (PNG)</option>
@@ -71,41 +91,78 @@
           <input id="stamp-text-input" class="text-input" style="width:90px;" placeholder="印章文字" value="核准" />
           <input id="stamp-color-input" type="color" value="#B3262D" title="印章／日期顏色" />
           <label class="chk-label"><input type="checkbox" id="stamp-date-chk" checked /> 日期</label>
-          <button class="btn btn-primary" id="btn-add-stamp" title="點擊畫布放置簽章（勾選連續放置可一直點選插入）">＋ 點擊放置</button>
+          <button class="btn btn-primary" id="btn-add-stamp" title="點擊畫布放置簽章（勾選連續放置可一直點選插入）">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>點擊放置
+          </button>
           <label class="chk-label" title="勾選後可連續點擊 PDF 頁面插入多個打勾／打叉／印章"><input type="checkbox" id="stamp-continuous-chk" /> 連續放置</label>
-          <label class="tool-btn">上傳簽名 PNG<input type="file" id="sig-png-input" accept="image/png" hidden /></label>
+          <label class="tool-btn">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>上傳簽名 PNG
+            <input type="file" id="sig-png-input" accept="image/png" hidden />
+          </label>
         </div>
+
+        <div class="divider edit-only-ctrl"></div>
+        <div class="tool-group edit-only-ctrl">
+          <button class="tool-btn" id="btn-run-ocr">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>OCR
+          </button>
+          <button class="tool-btn" id="btn-stage-signoff">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>階段留證
+          </button>
+          <button class="tool-btn" id="btn-outlook-import">
+            <svg class="ui-ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>匯入 Outlook
+          </button>
+          <button class="tool-btn" id="btn-outlook-reply">
+            <svg class="ui-ico" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>回覆草稿
+          </button>
+          <button class="tool-btn" id="btn-ca-check">
+            <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2M15 12h2M7 16h10"/></svg>憑證
+          </button>
+        </div>
+
         <div class="divider"></div>
         <div class="tool-group">
-          <button class="tool-btn" id="btn-run-ocr">🔍 OCR</button>
-          <button class="tool-btn" id="btn-stage-signoff">📌 階段留證</button>
-          <button class="tool-btn" id="btn-verify-audit">✔ 查驗稽核</button>
-          <button class="tool-btn" id="btn-outlook-import">📧 匯入 Outlook</button>
-          <button class="tool-btn" id="btn-outlook-reply">↩ 回覆草稿</button>
-          <button class="tool-btn" id="btn-ca-check">🪪 憑證</button>
+          <button class="btn btn-primary" id="btn-view-signoff" title="點擊檢視此文件的簽核內容與歷程">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>檢視簽核
+          </button>
         </div>
       </div>
 
-      <div class="canvas-stage" id="canvas-stage">
-        <div id="empty-dropzone" class="dropzone">
-          <div class="dropzone-icon">📄</div>
-          <h2>拖曳 PDF / Office 到這裡，或點右上角「開啟文件」</h2>
-          <p>支援頁面旋轉、拖曳與縮放簽章（含獨立日期微調）、壓平存檔、階段簽署留證、Windows CA 數位簽章、本機／外部 OCR 與原生 Office 簽署。</p>
-        </div>
-        <div id="office-panel" class="dropzone hidden">
-          <div class="dropzone-icon">📘</div>
-          <h2 id="office-filename">Office 文件</h2>
-          <p id="office-filepath" class="muted"></p>
-          <p>使用原生 Word／Excel／PowerPoint 編輯以保留完整排版；數位簽章將建立可驗證的原生簽署副本。</p>
-          <div class="form-row" style="justify-content:center;margin-top:14px;">
-            <button class="btn btn-primary" id="btn-office-open">使用原生 Office 編輯</button>
-            <button class="btn btn-accent" id="btn-office-sign">Office 原生數位簽章</button>
+      <div class="sign-workspace-body">
+        <div class="canvas-stage" id="canvas-stage">
+          <div id="empty-dropzone" class="dropzone">
+            <div class="dropzone-icon"><img src="/api/app_icon.png" style="width:52px;height:52px;object-fit:contain;" alt="" /></div>
+            <h2>拖曳 PDF / Office 到這裡，或點右上角「開啟文件」</h2>
+            <p>支援滑鼠右鍵快捷操作、頁面旋轉、拖曳與縮放簽章、開啟已簽署文件自動顯示簽署內容與過程、階段簽署留證、Windows CA 數位簽章與 OCR。</p>
+          </div>
+          <div id="office-panel" class="dropzone hidden">
+            <div class="dropzone-icon">📘</div>
+            <h2 id="office-filename">Office 文件</h2>
+            <p id="office-filepath" class="muted"></p>
+            <p>使用原生 Word／Excel／PowerPoint 編輯以保留完整排版；數位簽章將建立可驗證的原生簽署副本。</p>
+            <div class="form-row" style="justify-content:center;margin-top:14px;">
+              <button class="btn btn-primary" id="btn-office-open">使用原生 Office 編輯</button>
+              <button class="btn btn-accent" id="btn-office-sign">Office 原生數位簽章</button>
+            </div>
+          </div>
+          <div id="page-wrapper" class="page-wrapper hidden">
+            <img id="pdf-page-img" alt="PDF Page" draggable="false" />
+            <div id="stamp-layer" class="stamp-layer"></div>
           </div>
         </div>
-        <div id="page-wrapper" class="page-wrapper hidden">
-          <img id="pdf-page-img" alt="PDF Page" draggable="false" />
-          <div id="stamp-layer" class="stamp-layer"></div>
-        </div>
+
+        <aside id="sign-history-panel" class="sign-history-panel hidden">
+          <div class="sign-history-header">
+            <strong style="display:inline-flex;align-items:center;gap:6px;"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>簽核內容與歷程</strong>
+            <div class="form-row" style="gap:4px;">
+              <button id="btn-refresh-history" class="tool-btn" style="padding:2px 7px;" title="重新查驗">↻</button>
+              <button id="btn-close-history" class="tool-btn" style="padding:2px 7px;" title="收合面板">✕</button>
+            </div>
+          </div>
+          <div id="sign-history-body" class="sign-history-body">
+            <div class="muted">點選工具列「檢視簽核」即可顯示此文件的完整簽核歷程。</div>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -172,6 +229,9 @@
 
     <!-- 4. PDF EDITOR (ADOBE / WORD WYSIWYG INTERACTIVE) -->
     <section id="view-editor" class="view">
+      <div class="doc-tabs-bar" id="editor-doc-tabs-bar" data-doc-tabs>
+        <span class="muted">尚未開啟文件，請點右上角「開啟文件」。</span>
+      </div>
       <div class="sign-toolbar">
         <div class="tool-group">
           <button class="tool-btn ed-mode-btn active" data-ed-mode="select" title="點選物件可拖曳移動／縮放，雙擊文字直接原地編輯">↖ 選取／原地改字</button>
@@ -352,6 +412,7 @@
                 <div class="form-row" style="margin-bottom:10px;">
                   <div class="field flex-1" style="margin:0;"><label>日期水平位移 X (px)</label><input id="set-st-dx" type="number" class="text-input" value="0" /></div>
                   <div class="field flex-1" style="margin:0;"><label>日期垂直位移 Y (px)</label><input id="set-st-dy" type="number" class="text-input" value="4" /></div>
+                  <div class="field flex-1" style="margin:0;"><label>日期大小比例 (%)</label><input id="set-st-date-size" type="number" min="30" max="300" step="5" class="text-input" value="100" /></div>
                 </div>
                 <div class="form-row">
                   <button class="btn btn-primary btn-save-all-settings">儲存圖章與所有設定</button>
@@ -419,7 +480,7 @@
 
   <footer class="statusbar">
     <span id="status-text">● 就緒</span>
-    <span class="muted">PDFQuickSign NextGen · Complete Windows WebView2 Edition</span>
+    <span id="statusbar-hint" class="muted">支援滑鼠右鍵快捷選單</span>
   </footer>
 
 
@@ -432,6 +493,7 @@
       <div id="audit-modal-body" class="modal-body"></div>
     </div>
   </div>
+  <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
   <script src="/app.js"></script>
 </body>
 </html>

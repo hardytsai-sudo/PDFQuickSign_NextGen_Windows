@@ -1,6 +1,6 @@
-"""PDFQuickSign NextGen (Windows WebView2 Edition) — Desktop Launcher.
+"""Desktop Launcher (Windows WebView2 Edition).
 
-Starts the local Python backend on 127.0.0.1 and opens the modern Web UI inside:
+Starts the local Python backend on 127.0.0.1 and opens the Web UI inside:
 1. Windows native Edge WebView2 via pywebview (gui='edgechromium')
 2. Fallback: Microsoft Edge App window (--app=...) or default browser.
 """
@@ -18,9 +18,25 @@ import webbrowser
 from web_backend import AppState, start_backend_server
 
 
-def _enable_windows_dpi_awareness() -> None:
+def _resolve_ico_path() -> Path | None:
+    candidates = [
+        Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'PDFQuickSign.ico',
+        Path(__file__).resolve().parent / 'PDFQuickSign.ico',
+        Path(sys.executable).resolve().parent / 'PDFQuickSign.ico',
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _enable_windows_dpi_and_appid() -> None:
     if os.name != 'nt':
         return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('PDFQuickSign.NextGen.Desktop')
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-Monitor DPI Aware
     except Exception:
@@ -30,8 +46,47 @@ def _enable_windows_dpi_awareness() -> None:
             pass
 
 
+def _apply_native_window_icon(win) -> None:
+    """Restore PDFQuickSign.ico on Windows titlebar & taskbar while keeping caption text blank."""
+    try:
+        win.set_title(' ')
+    except Exception:
+        pass
+    if os.name != 'nt':
+        return
+    ico = _resolve_ico_path()
+    try:
+        native = getattr(win, 'native', None)
+        if native is not None:
+            import System.Drawing  # type: ignore
+            if ico is not None:
+                native.Icon = System.Drawing.Icon(str(ico))
+            elif getattr(sys, 'frozen', False):
+                native.Icon = System.Drawing.Icon.ExtractAssociatedIcon(sys.executable)
+            native.ShowIcon = True
+    except Exception:
+        pass
+    if ico is not None:
+        try:
+            native = getattr(win, 'native', None)
+            hwnd = int(native.Handle.ToInt64()) if (native is not None and hasattr(native, 'Handle')) else 0
+            if hwnd:
+                user32 = ctypes.windll.user32
+                IMAGE_ICON = 1
+                LR_LOADFROMFILE = 0x0010
+                WM_SETICON = 0x0080
+                hicon_sm = user32.LoadImageW(None, str(ico), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+                hicon_lg = user32.LoadImageW(None, str(ico), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+                if hicon_sm:
+                    user32.SendMessageW(hwnd, WM_SETICON, 0, hicon_sm)
+                if hicon_lg:
+                    user32.SendMessageW(hwnd, WM_SETICON, 1, hicon_lg)
+        except Exception:
+            pass
+
+
 def _register_install_path() -> None:
-    """Record InstallPath and ExePath in HKCU\\Software\\PDFQuickSign for Outlook add-in."""
+    """Record InstallPath and ExePath in HKCU\Software\PDFQuickSign for Outlook add-in."""
     if os.name != 'nt':
         return
     try:
@@ -69,7 +124,7 @@ def _parse_outlook_job_arg() -> str | None:
 
 
 def main():
-    _enable_windows_dpi_awareness()
+    _enable_windows_dpi_and_appid()
     _register_install_path()
     state = AppState()
     outlook_job = _parse_outlook_job_arg()
@@ -79,21 +134,35 @@ def main():
         except Exception as exc:
             print(f'無法匯入 Outlook 工作檔：{exc}')
     server, url = start_backend_server(state, host='127.0.0.1', port=0)
-    print(f'PDFQuickSign NextGen (Windows) running at {url}')
+    ico = _resolve_ico_path()
     try:
         try:
             import webview
-            webview.create_window(
-                'PDFQuickSign NextGen｜Windows 原生 WebView2 簽署工作區',
+            try:
+                webview.settings['ALLOW_DOWNLOADS'] = True
+            except Exception:
+                pass
+            win = webview.create_window(
+                ' ',
                 url=url,
                 width=1360,
                 height=860,
                 min_size=(960, 640),
             )
-            webview.start(gui='edgechromium' if os.name == 'nt' else None)
+            def _on_win_ready():
+                _apply_native_window_icon(win)
+            try:
+                win.events.shown += _on_win_ready
+                win.events.loaded += _on_win_ready
+            except Exception:
+                pass
+            start_kwargs = {'gui': 'edgechromium' if os.name == 'nt' else None}
+            if ico is not None and os.name != 'nt':
+                start_kwargs['icon'] = str(ico)
+            webview.start(**start_kwargs)
             return
         except Exception as exc:
-            print(f'pywebview WebView2 未啟用 ({exc})，改用 Edge App 模式啟動…')
+            print(f'pywebview 未啟用 ({exc})，改用瀏覽器視窗模式啟動…')
 
         edge = _find_edge()
         if edge:
