@@ -833,15 +833,49 @@ $('btn-outlook-reply').onclick = async () => {
 };
 
 $('btn-ca-check').onclick = async () => {
+  setStatus('正在檢查 Windows 個人簽章憑證…');
   try {
     const res = await api('/api/ca/status');
     const st = res.eligibility && res.eligibility.status;
-    if (st === 'ready') alert('個人憑證已就緒：\n' + (res.summary || ''));
-    else if (confirm('未偵測到可用個人憑證：\n' + (res.summary || '') + '\n\n是否立即向公司 AD CS 申請？')) {
-      const en = await api('/api/ca/enroll', { method: 'POST', body: '{}' });
-      alert('申請結果：\n' + ((en.result && en.result.message) || ''));
+    if (st === 'ready') {
+      setStatus('已找到可用的個人簽章憑證');
+      alert('已找到可用的個人簽章憑證：\n' + (res.summary || res.eligibility.message || ''));
+    } else {
+      setStatus('目前沒有可用的個人簽章憑證');
+      alert('目前沒有可用的個人簽章憑證：\n' + (res.summary || (res.eligibility && res.eligibility.message) || ''));
     }
-  } catch (err) { alert('憑證檢查失敗：' + err.message); }
+  } catch (err) {
+    setStatus('簽章憑證檢查失敗');
+    alert('簽章憑證檢查失敗：' + err.message);
+  }
+};
+
+$('btn-ca-enroll').onclick = async () => {
+  setStatus('正在確認是否需要申請簽章憑證…');
+  try {
+    const before = await api('/api/ca/status');
+    if (before.eligibility && before.eligibility.status === 'ready') {
+      setStatus('已有可用的個人簽章憑證，無須重複申請');
+      alert('這台電腦已經有可用的個人簽章憑證，無須重複申請：\n' + (before.summary || before.eligibility.message || ''));
+      return;
+    }
+    if (!confirm('目前沒有可用的個人簽章憑證。\n\n是否向公司 AD CS 申請？申請會使用目前登入的 Windows 帳號。')) {
+      setStatus('已取消簽章憑證申請');
+      return;
+    }
+    setStatus('正在向公司 AD CS 申請簽章憑證…');
+    const response = await api('/api/ca/enroll', { method: 'POST', body: '{}' });
+    const result = response.result || {};
+    const after = await api('/api/ca/status');
+    const ready = after.eligibility && after.eligibility.status === 'ready';
+    setStatus(ready ? '簽章憑證已申請並安裝完成' : '簽章憑證申請尚未就緒');
+    alert((ready ? '簽章憑證已可使用。' : '簽章憑證目前尚未就緒。')
+      + '\n\n申請結果：' + (result.message || '未提供結果')
+      + '\n\n重新檢查：' + (after.summary || (after.eligibility && after.eligibility.message) || ''));
+  } catch (err) {
+    setStatus('簽章憑證申請失敗');
+    alert('簽章憑證申請失敗：' + err.message);
+  }
 };
 
 // ---------------- 2. Side-by-Side Split Compare (Sync Scroll) ----------------
